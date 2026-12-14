@@ -346,6 +346,24 @@ window.TrackerTools = (() => {
         out.push({ kind: '🎮 Cheat Code', title: ch.name, sub: `${ch.unlocked ? '✅ Débloqué' : '🔒 ' + (ch.condition || '')}`, action: { tab: 'cheats' } });
       }
     }
+    // 6c. 101 Missions de l'histoire
+    for (const sm of (report.world?.story?.missions || [])) {
+      if (`${sm.title || ''} ${sm.bio || ''}`.toLowerCase().includes(low)) {
+        out.push({ kind: '📖 Histoire', title: `#${sm.order} ${sm.title}`, sub: `Chapitre ${sm.chapter} • ${sm.done ? '✅ Terminée' : '🔒 À faire'}`, action: { tab: 'world' } });
+      }
+    }
+    // 6d. 52 Quartiers & régions (Brouillard)
+    for (const rg of (report.world?.fog?.namedRegions || [])) {
+      if (String(rg.name || '').toLowerCase().includes(low)) {
+        out.push({ kind: '🌫️ Quartier', title: rg.name, sub: rg.visited ? '✅ Visité au sol' : (rg.revealed ? '👁️ Survolé uniquement' : '🌫️ Encore dans le brouillard'), action: { tab: 'world' } });
+      }
+    }
+    // 6e. 25 Stations Radio
+    for (const rd of (report.world?.radio?.stations || [])) {
+      if (String(rd.name || '').toLowerCase().includes(low)) {
+        out.push({ kind: '📻 Radio', title: rd.name, sub: rd.locked ? `🔒 ${rd.locked} bloc(s) verrouillé(s)` : '✅ Complète', action: { tab: 'world' } });
+      }
+    }
     // 7. Lieux officiels de la carte (si déjà chargée)
     const mapIdx = window.LeonidaMap?.getSearchIndex?.() || [];
     let mapHits = 0;

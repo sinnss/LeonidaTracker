@@ -1230,9 +1230,32 @@ window.LeonidaMap = (() => {
 
   function jumpToPlace(item) {
     if (!item) return;
+    if (typeof item === 'string') {
+      const q = item.trim().toLowerCase();
+      // 1. Try official Leonida map places (districts, keys, neighborhoods, towns, counties)
+      const places = Array.isArray(M.leonida?.places) ? M.leonida.places : [];
+      const lbl = places.find(l => String(l.name || '').toLowerCase() === q)
+        || places.find(l => String(l.name || '').toLowerCase().includes(q));
+      if (lbl && Number.isFinite(lbl.x) && Number.isFinite(lbl.y)) {
+        M.cx = lbl.x; M.cy = lbl.y; M.mpp = 3.2;
+        scheduleDraw();
+        return;
+      }
+      // 2. Fallback to search index pins
+      const hit = (M.searchIndex || []).find(p => p.titleLow.includes(q));
+      if (hit) {
+        M.enabled.add(hit.catId);
+        M.selectedPin = { ...hit, saveInfo: getSavePinInfo(hit.catId, hit.title), checked: M.checked.has(hit.key) };
+        M.cx = hit.x; M.cy = hit.y; M.mpp = 1.6;
+        renderPopup();
+        scheduleDraw();
+      }
+      return;
+    }
     M.enabled.add(item.catId);
     M.selectedPin = { ...item, saveInfo: getSavePinInfo(item.catId, item.title), checked: M.checked.has(item.key) };
     M.cx = item.x; M.cy = item.y; M.mpp = 1.1;
+    scheduleDraw();
   }
 
   function getSearchIndex() {

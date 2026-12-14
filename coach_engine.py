@@ -384,6 +384,33 @@ def _builtin_answer(question: str, report: dict):
     tr_all = _extract_trophies(report)
     total_money, mon_detail = _money_breakdown(meta)
 
+    # 2b. Fog / Map exploration / Radio / The Vault / Garde-robe / News
+    world = report.get('world') or {}
+    if any(w in q_norm for w in ('brouillard', 'fog', 'quartier', 'quartiers', 'non visite', 'explorer la carte')):
+        fg = world.get('fog') or {}
+        unvis = [r['name'] for r in (fg.get('namedRegions') or []) if not r.get('visited')]
+        actions.append({'label': '🌫️ Voir Exploration & Brouillard', 'type': 'tab', 'tab': 'world'})
+        return (
+            f"🌫️ **Exploration de Leonida :** `{fg.get('percent', 0)} %` de la carte dévoilée (`{fg.get('revealed', 0)}/{fg.get('total', 889)}` cellules).\n"
+            f"• **Quartiers visités au sol :** `{fg.get('namedVisited', 0)}/{fg.get('namedTotal', 52)}` (**{len(unvis)}** où tu n'as pas encore mis les pieds).\n"
+            + (f"• **Exemples à visiter :** {', '.join(unvis[:8])}\n" if unvis else "")
+            + "💡 Survole les zones grises en hélico (Sparrow) et pose les pieds au sol dans les quartiers non visités pour déclencher les rencontres locales !",
+            actions,
+        )
+
+    if any(w in q_norm for w in ('radio', 'vault radio', 'station', 'pocketblast', 'garde robe', 'vetement', 'tatouage', 'leonida news', 'contacts telephone')):
+        rd = world.get('radio') or {}
+        rr = world.get('rangeRewards') or {}
+        lf = world.get('lifestyle') or {}
+        actions.append({'label': '🎬 Ouvrir Histoire & Monde', 'type': 'tab', 'tab': 'world'})
+        return (
+            f"🎬 **Monde & Lifestyle Leonida :**\n"
+            f"• **Radios :** `{rd.get('total', 25)}` stations • Station secrète *The Vault Radio* : **{'✅ Débloquée' if rd.get('vaultUnlocked') else '🔒 Verrouillée'}**\n"
+            f"• **Stand de tir :** `{rr.get('gold', 0)}/{rr.get('courses', 42)}` médailles d’or • `{rr.get('given', 0)}/{rr.get('total', 12)}` récompenses exclusives obtenues\n"
+            f"• **Téléphone & News :** `{lf.get('contactsOnPhones', 0)}/{lf.get('contactsTotal', 96)}` contacts • `{lf.get('newsTotal', 0)}` articles Leonida News (`{lf.get('newsUnread', 0)}` non lus)",
+            actions,
+        )
+
     # 3. Direct challenge lookup
     m_ch = _find_matching_challenges(q_norm, report)
     if m_ch and not any(w in q_norm for w in ('que faire', 'quoi faire', 'dois-je faire', 'dois je faire', 'maintenant', 'proche de moi', 'plan', 'plus proche', 'monter')):

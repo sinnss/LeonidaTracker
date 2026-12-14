@@ -47,20 +47,29 @@ import compendium
 import discovery
 import featurelib as fl
 import fencing
+import fog
 import gangs
 import garage
 import guns
 import gyms
+import hideoutwatches
 import hoops
 import levels
+import missions
 import money
+import newsapp
+import outfits
+import phonecontacts
 import player
+import radio
+import rangerewards
 import robberies
 import savedit
 import savetimes
 import sidemissions
 import socialposts
 import tasks
+import tattoos
 import teleport
 import trophydata
 import vehicles_compendium
@@ -480,6 +489,15 @@ def build_report(save_path: Path, meta: dict):
         ('guns', lambda: guns.read(b)),
         ('levels', lambda: levels.read(b)),
         ('cheats', lambda: challenges.read_cheats(b)),
+        ('storyMissions', lambda: missions.read(b)),
+        ('fog', lambda: fog.read(b)),
+        ('radio', lambda: radio.read(b)),
+        ('rangeRewards', lambda: rangerewards.read(b)),
+        ('contacts', lambda: phonecontacts.read(b)),
+        ('news', lambda: newsapp.read(b)),
+        ('outfits', lambda: outfits.read(b)),
+        ('tattoos', lambda: tattoos.read(b)),
+        ('watches', lambda: hideoutwatches.read(b)),
     ]
 
     for key, fn in reader_list:
@@ -1013,6 +1031,120 @@ def build_report(save_path: Path, meta: dict):
         'items': cheats_items,
     }
 
+    # World, Story Missions, Map Fog Exploration, Radio, Range Rewards & Lifestyle (100% read-only PS5 save data!)
+    sm_story = parts.get('storyMissions') or {}
+    story_missions_out = []
+    for m in (sm_story.get('missions') or []):
+        story_missions_out.append({
+            'id': m.get('id'),
+            'title': m.get('title') or m.get('id') or 'Mission',
+            'chapter': m.get('chapter') or 1,
+            'order': m.get('order') or 0,
+            'optional': bool(m.get('optional')),
+            'done': bool(m.get('done')),
+            'bestTimeMs': m.get('bestTime'),
+            'bio': m.get('bio') or '',
+            'parts': m.get('parts') or 1,
+            'partsDone': m.get('partsDone') or 0,
+        })
+    story_chapters_out = sm_story.get('chapters') or []
+
+    fog_raw = parts.get('fog') or {}
+    fog_regions_out = []
+    for nr in (fog_raw.get('namedRegions') or []):
+        fog_regions_out.append({
+            'key': nr.get('key'),
+            'name': nr.get('name') or nr.get('key'),
+            'revealed': bool(nr.get('revealed')),
+            'visited': bool(nr.get('visited')),
+        })
+    fog_total = int(fog_raw.get('mapTotal') or fog_raw.get('known') or 889)
+    fog_rev = int(fog_raw.get('regions') or 0)
+    fog_payload = {
+        'revealed': fog_rev,
+        'total': fog_total,
+        'percent': round((fog_rev * 100.0 / fog_total), 1) if fog_total else 0.0,
+        'missing': int(fog_raw.get('missing') or max(0, fog_total - fog_rev)),
+        'namedVisited': int(fog_raw.get('visited') or sum(1 for r in fog_regions_out if r['visited'])),
+        'namedTotal': int(fog_raw.get('knownNamed') or len(fog_regions_out)),
+        'namedRegions': fog_regions_out,
+    }
+
+    radio_raw = parts.get('radio') or {}
+    radio_stations = []
+    for st_r in (radio_raw.get('stations') or []):
+        radio_stations.append({
+            'name': st_r.get('name') or 'Station',
+            'rows': int(st_r.get('rows') or 0),
+            'locked': int(st_r.get('locked') or 0),
+            'talk': bool(st_r.get('talk')),
+        })
+    radio_vault = radio_raw.get('vault') or {}
+    radio_payload = {
+        'total': len(radio_stations),
+        'lockedMusic': int(radio_raw.get('lockedMusic') or 0),
+        'lockedTalk': int(radio_raw.get('lockedTalk') or 0),
+        'vaultUnlocked': bool(radio_vault.get('unlocked')),
+        'vaultName': radio_vault.get('name') or 'The Vault Radio',
+        'stations': radio_stations,
+    }
+
+    rr_raw = parts.get('rangeRewards') or {}
+    range_payload = {
+        'courses': int(rr_raw.get('courses') or 42),
+        'gold': int(rr_raw.get('gold') or 0),
+        'given': int(rr_raw.get('given') or 0),
+        'total': int(rr_raw.get('total') or 12),
+        'rewards': [
+            {
+                'name': x.get('name') or 'Récompense',
+                'kind': x.get('kind') or 'item',
+                'given': bool(x.get('given')),
+                'character': x.get('character'),
+            }
+            for x in (rr_raw.get('rewards') or [])
+        ],
+    }
+
+    ct_raw = parts.get('contacts') or {}
+    nw_raw = parts.get('news') or {}
+    of_raw = parts.get('outfits') or {}
+    tt_raw = parts.get('tattoos') or {}
+    wt_raw = parts.get('watches') or {}
+    tt_offer = tt_raw.get('offer') or []
+    lifestyle_payload = {
+        'contactsTotal': int(ct_raw.get('contacts') or 0),
+        'contactsOnPhones': int(ct_raw.get('onPhones') or 0),
+        'contactsMissing': [x.get('name') for x in (ct_raw.get('restore') or []) + (ct_raw.get('add') or []) if x.get('name')],
+        'newsTotal': int(nw_raw.get('articles') or 0),
+        'newsUnread': int(nw_raw.get('unread') or 0),
+        'outfitsChars': [
+            {
+                'name': c.get('name') or c.get('key'),
+                'items': int(c.get('items') or 0),
+                'itemsFree': int(c.get('itemsFree') or 0),
+                'slotsFree': int(c.get('free') or 0),
+            }
+            for c in (of_raw.get('characters') or [])
+        ],
+        'tattoosTotal': len(tt_offer),
+        'tattoosSeen': sum(1 for t in tt_offer if t.get('seen')),
+        'watchesKept': len(wt_raw.get('keep') or []),
+    }
+
+    world_payload = {
+        'story': {
+            'percent': float(sm_story.get('percent') or 0),
+            'chapter': sm_story.get('chapter'),
+            'chapters': story_chapters_out,
+            'missions': story_missions_out,
+        },
+        'fog': fog_payload,
+        'radio': radio_payload,
+        'rangeRewards': range_payload,
+        'lifestyle': lifestyle_payload,
+    }
+
     report = {
         'generatedAt': datetime.now().strftime('%d/%m/%Y %H:%M:%S'),
         'readOnly': True,
@@ -1108,6 +1240,7 @@ def build_report(save_path: Path, meta: dict):
         'garage': _summarize_garage(parts.get('garage')),
         'guns': _summarize_guns(parts.get('guns')),
         'cheats': cheats_payload,
+        'world': world_payload,
         'errors': errors,
     }
 
@@ -1443,6 +1576,9 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             return
         if parsed.path == '/cheats.js':
             self._send_file(TRACKER_DIR / 'cheats.js', 'application/javascript; charset=utf-8', allow_gzip=True)
+            return
+        if parsed.path == '/world.js':
+            self._send_file(TRACKER_DIR / 'world.js', 'application/javascript; charset=utf-8', allow_gzip=True)
             return
         if parsed.path == '/map/land.webp':
             self._send_file(MAP_DIR / 'land.webp', 'image/webp', cache_max_age=86400)
