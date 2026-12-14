@@ -159,9 +159,10 @@ window.LeonidaCoach = (() => {
     const cfg = window.LeonidaSettings ? window.LeonidaSettings.get() : {};
     const ol = llmStatus?.ollama || { available: false, installed: false, models: [], pull: { status: 'idle' } };
     const recs = llmStatus?.recommendedModels || [
-      { id: 'qwen2.5:1.5b', name: 'Qwen 2.5 (1.5B) — Ultra-rapide', size: '~1,0 Go', desc: 'Idéal PC portable.' },
-      { id: 'qwen2.5:3b', name: 'Qwen 2.5 (3B) — Recommandé ⭐', size: '~2,0 Go', desc: 'Excellent français & GTA VI.' },
-      { id: 'qwen2.5:7b', name: 'Qwen 2.5 (7B) — Puissance Max 🔥', size: '~4,7 Go', desc: 'PC gamer 16 Go+ RAM.' },
+      { id: 'qwen2.5:3b', name: 'Qwen 2.5 (3B) — Léger', size: '~2,0 Go', desc: 'PC portable basique.' },
+      { id: 'qwen2.5:7b', name: 'Qwen 2.5 (7B) — Solide ⭐', size: '~4,7 Go', desc: 'Bon français (16 Go RAM / GPU 8 Go).' },
+      { id: 'gemma3:12b', name: 'Gemma 3 (12B) — Génie Français 👑', size: '~8,1 Go', desc: 'Ultra-naturel en français (RTX 3060/4070/4080).' },
+      { id: 'qwen2.5:14b', name: 'Qwen 2.5 (14B) — Monstre Précision 🔥', size: '~9,0 Go', desc: 'Précision chirurgicale (GPU 12-16 Go).' },
     ];
     const pull = ol.pull || { status: 'idle' };
     const installedSet = new Set(ol.models || []);
@@ -187,8 +188,9 @@ window.LeonidaCoach = (() => {
       `;
     } else {
       stateBox = `
-        <div style="font-size:12px;color:#86efac;margin-bottom:8px;">
-          🟢 <b>Ollama connecté !</b> Modèles prêts : <b>${ol.models.length ? esc(ol.models.join(', ')) : 'aucun (télécharge-en un en 1 clic ci-dessous)'}</b>
+        <div style="font-size:12px;color:#86efac;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span>🟢 <b>Ollama connecté !</b> Modèles : <b>${ol.models.length ? esc(ol.models.join(', ')) : 'aucun'}</b></span>
+          <button class="btn" id="ol-toggle-builtin" style="font-size:10.5px;padding:3px 8px;">${cfg.coachMode === 'builtin' ? '🧠 Repasser sur Ollama' : '⚡ Mode Instantané (sans LLM)'}</button>
         </div>
         ${pull.status === 'pulling' ? `
           <div style="padding:8px 10px;border-radius:8px;background:rgba(56,232,255,0.10);border:1px solid rgba(56,232,255,0.35);margin-bottom:8px;">
@@ -423,6 +425,14 @@ window.LeonidaCoach = (() => {
     if (olRecheck) olRecheck.onclick = () => refreshStatus();
     const olStart = drawerEl.querySelector('#ol-start-btn');
     if (olStart) olStart.onclick = () => startOllamaNow();
+    const olTog = drawerEl.querySelector('#ol-toggle-builtin');
+    if (olTog) olTog.onclick = () => {
+      const cur = window.LeonidaSettings?.get('coachMode') || 'auto';
+      const next = cur === 'builtin' ? 'auto' : 'builtin';
+      window.LeonidaSettings?.set?.({ coachMode: next });
+      window.GTA6Tools?.toast?.(next === 'builtin' ? '⚡ Mode Expert Instantané activé' : '🧠 Mode IA Locale (Ollama) activé');
+      renderDrawer();
+    };
 
     drawerEl.querySelectorAll('[data-ol-pull]').forEach(b => {
       b.onclick = () => pullModel(b.dataset.olPull);

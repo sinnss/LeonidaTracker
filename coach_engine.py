@@ -44,30 +44,37 @@ _PULL_STATE = {
 
 RECOMMENDED_OLLAMA_MODELS = [
     {
-        'id': 'qwen2.5:1.5b',
-        'name': 'Qwen 2.5 (1.5B) — Ultra-rapide',
-        'size': '~1,0 Go',
-        'desc': 'Idéal PC portable / 8 Go RAM. Répond en 1-2 secondes.',
+        'id': 'qwen2.5:3b',
+        'name': 'Qwen 2.5 (3B) — Léger',
+        'size': '~2,0 Go',
+        'desc': 'Pour PC portable sans grosse carte graphique (basique).',
         'tier': 'fast',
     },
     {
-        'id': 'qwen2.5:3b',
-        'name': 'Qwen 2.5 (3B) — Recommandé ⭐',
-        'size': '~2,0 Go',
-        'desc': 'Excellent français, rapide et super précis sur GTA VI.',
+        'id': 'qwen2.5:7b',
+        'name': 'Qwen 2.5 (7B) — Solide ⭐',
+        'size': '~4,7 Go',
+        'desc': 'Bon français & rapide (PC 16 Go RAM ou GPU 8 Go).',
         'tier': 'balanced',
     },
     {
-        'id': 'qwen2.5:7b',
-        'name': 'Qwen 2.5 (7B) — Puissance Max 🔥',
-        'size': '~4,7 Go',
-        'desc': 'Qualité quasi-GPT pour PC gamer (16 Go RAM ou GPU dédié).',
+        'id': 'gemma3:12b',
+        'name': 'Gemma 3 (12B) — Génie Français 👑',
+        'size': '~8,1 Go',
+        'desc': 'Ultra-naturel et brillant en français (GPU 12-16 Go : RTX 3060/4070/4080).',
         'tier': 'pro',
+    },
+    {
+        'id': 'qwen2.5:14b',
+        'name': 'Qwen 2.5 (14B) — Monstre Précision 🔥',
+        'size': '~9,0 Go',
+        'desc': 'Précision chirurgicale sur les chiffres & guides (GPU 12-16 Go : RTX 4080/4090).',
+        'tier': 'ultra',
     },
 ]
 
 _ALLOWED_PULL_MODELS = {m['id'] for m in RECOMMENDED_OLLAMA_MODELS} | {
-    'llama3.2:3b', 'llama3.2:1b', 'gemma2:2b', 'mistral:7b', 'phi3:mini',
+    'qwen2.5:1.5b', 'qwen3:8b', 'qwen3:14b', 'gemma3:4b', 'llama3.2:3b', 'mistral:7b', 'mistral-nemo:12b',
 }
 
 # Common French gaming / SMS / typo normalization
@@ -1429,31 +1436,57 @@ def _build_rag_context(question: str, report: dict, verified_facts: str = '') ->
     meta = report.get('meta') or {}
     ck_lines = (report.get('checklist') or {}).get('lines') or []
     todo_lines = sorted([l for l in ck_lines if not l.get('done')], key=lambda l: -(l.get('percent') or 0))
+    done_lines = [l for l in ck_lines if l.get('done')]
     ch_all = _extract_challenges(report)
     ch_done = (report.get('challenges') or {}).get('done', sum(1 for c in ch_all if c['done']))
     ch_of = (report.get('challenges') or {}).get('of', len(ch_all) or 80)
+    ch_closest = sorted([c for c in ch_all if not c['done']], key=lambda c: -c['percent'])[:6]
     tr_all = _extract_trophies(report)
     tr_done = sum(1 for t in tr_all if t['done'])
+    tr_todo = sorted([t for t in tr_all if not t['done']], key=lambda t: (-t['percent'], t['grade'] == 'gold'))[:6]
     total_money, mon_detail = _money_breakdown(meta)
     pos = report.get('playerPosition')
     world = report.get('world') or {}
     fog = world.get('fog') or {}
     radio = world.get('radio') or {}
     cheats = report.get('cheats') or {}
+    sets = report.get('cardSets') or []
+    sets_done = sum(1 for s in sets if s.get('found', 0) >= s.get('total', 1) and s.get('total', 0) > 0)
+    gyms_todo = [g.get('label') for g in ((report.get('activities') or {}).get('gyms') or []) if not g.get('owned')]
+    gangs_ck = (report.get('gangs') or {}).get('checklist') or {}
+    stunts = report.get('stunts') or {}
 
     parts = [
-        f"SAUVEGARDE : {meta.get('subtitle') or meta.get('slot')} | Chapitre {meta.get('chapter','?')}",
-        f"PROGRESSION 100% : {float(meta.get('overallStored') or 0):.2f}% ({meta.get('completeLines',0)}/{meta.get('totalLines',35)} lignes)",
-        f"DÉFIS : {ch_done}/{ch_of} (70 requis) | TROPHÉES : {tr_done}/{len(tr_all)} | CHEATS : {cheats.get('unlocked',0)}/{cheats.get('total',62)}",
+        f"SAUVEGARDE ACTIVE : {meta.get('subtitle') or meta.get('slot')} | Chapitre {meta.get('chapter','?')}",
+        f"PROGRESSION 100 % : {float(meta.get('overallStored') or 0):.2f} % ({len(done_lines)}/{len(ck_lines)} catégories validées)",
+        f"DÉFIS : {ch_done}/{ch_of} (70 requis) | TROPHÉES PS5 : {tr_done}/{len(tr_all)} | CHEATS : {cheats.get('unlocked',0)}/{cheats.get('total',62)}",
+        f"CARTES À COLLECTIONNER : {sets_done}/18 sets (15 requis) | CASCADES : {stunts.get('uniqueTotal',0)}/300 | GANGS : {gangs_ck.get('value',0)}/{gangs_ck.get('of',39)}",
         f"ARGENT : ${total_money:,}" + (f" ({mon_detail})" if mon_detail else ""),
-        f"EXPLORATION CARTE : {fog.get('percent',0)}% ({fog.get('namedVisited',0)}/{fog.get('namedTotal',52)} quartiers visités) | THE VAULT RADIO : {'Débloquée' if radio.get('vaultUnlocked') else 'Verrouillée'}",
+        f"EXPLORATION CARTE (FOG) : {fog.get('percent',0)} % ({fog.get('namedVisited',0)}/{fog.get('namedTotal',52)} quartiers visités) | THE VAULT RADIO : {'Débloquée' if radio.get('vaultUnlocked') else 'Verrouillée'}",
     ]
     if pos:
-        parts.append(f"GPS JOUEUR : X={pos.get('x',0):.0f}, Y={pos.get('y',0):.0f}")
+        parts.append(f"POSITION GPS JOUEUR : X={pos.get('x',0):.0f}, Y={pos.get('y',0):.0f}")
+    if gyms_todo:
+        parts.append(f"SALLES DE SPORT MANQUANTES ({len(gyms_todo)}) : " + ', '.join(gyms_todo))
+
     if todo_lines:
-        parts.append("PROCHES DU 100% : " + ', '.join(f"{l.get('labelFr')} ({l.get('value')}/{l.get('of')})" for l in todo_lines[:6]))
+        parts.append("\nTOUTES LES CATÉGORIES 100 % ENCORE À FAIRE :")
+        for l in todo_lines[:18]:
+            v_str = f"{l.get('value')}/{l.get('of')}" if l.get('of') is not None else f"{float(l.get('percent') or 0):.0f} %"
+            parts.append(f" - {l.get('labelFr')} : {v_str} ({float(l.get('percent') or 0):.0f} %)")
+
+    if ch_closest:
+        parts.append("\nDÉFIS LES PLUS PROCHES D'ÊTRE FINIS :")
+        for c in ch_closest:
+            parts.append(f" - [{c['catFr']} #{c.get('n','')}] {c['titleFr']} ({c['value']}/{c['target']}) : {c['tipFr'] or c['objectiveFr']}")
+
+    if tr_todo:
+        parts.append("\nTROPHÉES RESTANTS PRIORITAIRES :")
+        for t in tr_todo:
+            parts.append(f" - {t['titleFr']} [{t['grade']}] ({t['percent']:.0f} %) : {t['howFr']}")
+
     if verified_facts and 'pas trouvé de donnée directe' not in verified_facts:
-        parts.append("\n=== FAITS EXACTS VÉRIFIÉS DANS LA SAVE POUR CETTE QUESTION ===\n" + verified_facts)
+        parts.append("\n=== RÉPONSE FACTUELLE EXACTE CALCULÉE DEPUIS LA SAVE PS5 POUR CETTE QUESTION ===\n" + verified_facts)
 
     return '\n'.join(parts)
 
@@ -1464,9 +1497,14 @@ def _ask_ollama(endpoint: str, model: str, system_prompt: str, messages: list, t
         'model': model,
         'stream': False,
         'messages': [{'role': 'system', 'content': system_prompt}] + messages,
-        'options': {'temperature': temperature, 'num_predict': max_tokens},
+        'options': {
+            'temperature': min(0.45, max(0.05, temperature)),
+            'num_predict': max_tokens,
+            'num_ctx': 8192,
+            'repeat_penalty': 1.12,
+        },
     }
-    res = _http_json(url, method='POST', payload=payload, timeout=90.0)
+    res = _http_json(url, method='POST', payload=payload, timeout=120.0)
     return ((res.get('message') or {}).get('content') or '').strip()
 
 
@@ -1527,21 +1565,38 @@ def answer_coach(question: str, report: dict, opts: dict = None):
                 'speedrun': f'Réponds en {lang_label} façon coach speedrun 100% : rentabilité maximale et zéro temps perdu.',
             }.get(style, f'Réponds en {lang_label} de façon claire et utile.')
 
-            # Turbo Grounded RAG: inject exact verified save facts so the LLM NEVER hallucinates!
+            # Turbo Grounded RAG: 100% same-language system prompt + 8K context + strict anti-GTA5 / anti-hallucination rules!
             rag = _build_rag_context(question, report, verified_facts=builtin_text)
-            system_prompt = (
-                f"You are LeonidaCoach Ultra, an elite GTA VI (PS5) assistant inside LeonidaTracker. Always answer strictly in {lang_label}.\n"
-                f"{style_hint}\n"
-                "CRITICAL: Never invent numbers, coordinates, or cheat codes. Rely on the VERIFIED SAVE FACTS below when present, "
-                "and add smart strategic advice, explanations, and natural conversation around them.\n"
-                "Verified GTA VI Platinum facts: 15/18 card sets needed (skip Jack of Hearts, Nine1Nine, Legends of Ratface); "
-                "L3+R3 Focus Mode highlights indoor collectibles; Rydeme/Paradise Taxi = fast travel; "
-                "real cocaine flamingos have a white beak with a black tip (sell to Tyrone for $1,600/brick); "
-                "Chapter 1 balcony meditation ('Positive Mental Attitude') is missable; "
-                "cheats disable trophies, Simplified Combat & Reduced Vehicle Damage do NOT.\n"
-                + (f"User extra instructions: {extra_prompt}\n" if extra_prompt else "")
-                + f"\n--- REAL PLAYER SAVE DATA & VERIFIED FACTS ---\n{rag}\n--- END ---"
-            )
+            if lang == 'fr':
+                system_prompt = (
+                    "Tu es LeonidaCoach, un coach expert de Grand Theft Auto VI (GTA VI sur PS5) intégré dans l'application LeonidaTracker.\n"
+                    f"RÈGLES ABSOLUES :\n"
+                    f"1. Réponds UNIQUEMENT en français naturel et clair. {style_hint}\n"
+                    "2. GTA VI EST DÉJÀ SORTI (2026) et se déroule dans l'État de Leonida (Vice City, Grassrivers, Leonida Keys, Port Gellhorn, Ambrosia, Mont Kalaga) avec les deux héros Lucia et Jason. "
+                    "Ne dis JAMAIS que GTA VI n'est pas encore sorti et ne confonds JAMAIS avec GTA V (ne parle jamais de Los Santos, Michael, Franklin ou Trevor).\n"
+                    "3. Si le bloc « RÉPONSE FACTUELLE EXACTE CALCULÉE DEPUIS LA SAVE PS5 » est présent ci-dessous, "
+                    "UTILISE OBLIGATOIREMENT tous ses chiffres exacts, noms de défis/trophées/lieux et combinaisons de flèches PS5 sans rien inventer ni modifier ! Ajoute simplement des conseils utiles et un ton fluide.\n"
+                    "4. Si tu ne connais pas un détail qui n'est pas dans les données ci-dessous, dis-le honnêtement au lieu d'inventer.\n"
+                    "5. Faits vérifiés GTA VI : seuls 15/18 sets de cartes sont requis pour le 100 % (zapper Jack of Hearts, Nine1Nine et Legends of Ratface) ; "
+                    "L3+R3 (Mode Focus) révèle les collectibles en intérieur ; Rydeme/Paradise Taxi = voyage rapide ; "
+                    "les vrais flamants de cocaïne ont un bec blanc à pointe noire (revente à Tyrone = $1 600/brique) ; "
+                    "la méditation de Lucia sur le balcon au Chapitre 1 ('Positive Mental Attitude') est manquable ; "
+                    "les cheats (téléphone Haut + maintenir L1+R1 + flèches) désactivent les trophées, mais Combat simplifié et Dégâts véhicules réduits NE les bloquent PAS ; "
+                    "4 trophées faisables en 5 min : Jet à VCIA, Tank à Mile Zero Air Station, Banshee bleue en concession, Apple Martini au rooftop de l'Ocean View.\n"
+                    + (f"Consigne utilisateur : {extra_prompt}\n" if extra_prompt else "")
+                    + f"\n--- DONNÉES RÉELLES DE LA SAUVEGARDE PS5 DU JOUEUR ---\n{rag}\n--- FIN DES DONNÉES ---"
+                )
+            else:
+                system_prompt = (
+                    f"You are LeonidaCoach, an expert GTA VI (PS5) assistant inside LeonidaTracker. Always answer strictly in {lang_label}.\n"
+                    f"{style_hint}\n"
+                    "CRITICAL RULES:\n"
+                    "1. GTA VI IS ALREADY RELEASED (2026) and takes place in Leonida (Vice City, Grassrivers, Leonida Keys, Port Gellhorn, Ambrosia, Mount Kalaga) starring Lucia & Jason. NEVER say GTA VI is unreleased and NEVER confuse it with GTA V (Los Santos, Michael, Franklin, Trevor).\n"
+                    "2. Always rely strictly on the VERIFIED SAVE FACTS below when present — never invent numbers, locations, or cheat combos.\n"
+                    "3. Verified GTA VI Platinum facts: 15/18 card sets needed (skip Jack of Hearts, Nine1Nine, Legends of Ratface); L3+R3 Focus Mode highlights indoor collectibles; Rydeme/Paradise Taxi = fast travel; real cocaine flamingos have a white beak with a black tip (sell to Tyrone for $1,600/brick); Chapter 1 balcony meditation ('Positive Mental Attitude') is missable; cheats disable trophies, Simplified Combat & Reduced Vehicle Damage do NOT.\n"
+                    + (f"User extra instructions: {extra_prompt}\n" if extra_prompt else "")
+                    + f"\n--- REAL PLAYER SAVE DATA & VERIFIED FACTS ---\n{rag}\n--- END ---"
+                )
             msgs = []
             for m in history[-6:]:
                 role = m.get('role')
