@@ -941,6 +941,16 @@ window.LeonidaMap = (() => {
       extraTip = '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">💡 <b>Astuce :</b> utilise <code>L3 + R3</code> (Focus) en intérieur et <b>Rydeme / Paradise Taxi</b> pour enchaîner.</div>';
     } else if (p.catId === 'flamingos') {
       extraTip = '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">💡 <b>Astuce :</b> vrai flamant = <b>bec blanc à pointe noire</b>. Revends tes briques à <b>Tyrone</b> ($1 600).</div>';
+    } else if (p.catId === 'meteorites') {
+      extraTip = '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">💡 <b>Nuit uniquement :</b> les météorites brillent en rose/violet uniquement la nuit (dors dans une planque).</div>';
+    } else if (p.catId === 'doubloons') {
+      extraTip = '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">💡 <b>Astuce :</b> combinaison de plongée (Kenton Chap. 1) + Détecteur de métaux. Revends à Kenton Rees !</div>';
+    } else if (p.catId === 'wyman') {
+      extraTip = '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">💡 <b>Casse de Wyman :</b> scanne la pièce avec WAiNK puis paie la restauration via BuckMe (récompense finale : ’72 Deviant).</div>';
+    } else if (p.catId === 'easter-eggs') {
+      extraTip = '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">💡 <b>Easter Egg :</b> découvrir un événement étrange valide aussi le trophée <i>The Truth is Out There</i> !</div>';
+    } else if (p.catId === 'standouts') {
+      extraTip = '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">💡 <b>Véhicule rare :</b> scanne-le avec WAiNK (200 véhicules requis pour le 100 %) ou gare-le au garage !</div>';
     }
     box.style.display = 'block';
     box.innerHTML = `
@@ -1092,7 +1102,11 @@ window.LeonidaMap = (() => {
     } else if (preset === 'activities') {
       ['hoops', 'gyms', 'races', 'shooting-ranges', 'drone-races', 'pool', 'minigolf', 'arcade', 'fishing'].forEach(c => M.enabled.add(c));
     } else if (preset === 'crime') {
-      ['operations', 'banks', 'big-banks', 'payday-loans', 'jewelry', 'convenience', 'liquor'].forEach(c => M.enabled.add(c));
+      ['operations', 'banks', 'big-banks', 'payday-loans', 'jewelry', 'convenience', 'liquor', 'safes', 'atm-towables', 'labs', 'keypad-doors'].forEach(c => M.enabled.add(c));
+    } else if (preset === 'secrets') {
+      ['easter-eggs', 'wyman', 'doubloons', 'meteorites', 'standouts', 'murals', 'street-art', 'effigies', 'scoops'].forEach(c => M.enabled.add(c));
+    } else if (preset === 'shops') {
+      ['banks', 'pawn-shops', 'gun-stores', 'mod-shops', 'pay-n-spray', 'garages-for-sale', 'garages', 'clothes', 'bars'].forEach(c => M.enabled.add(c));
     }
     M.selectedPin = null;
     renderPopup();
@@ -1297,7 +1311,9 @@ window.LeonidaMap = (() => {
             <button class="pill" data-preset="waink">WAiNK</button>
             <button class="pill" data-preset="activities">Activités</button>
             <button class="pill" data-preset="crime">Crime</button>
-            <button class="pill" data-preset="all">🌟 Tout</button>
+            <button class="pill" data-preset="secrets" style="border-color:var(--purple);color:var(--purple);">🔮 Secrets</button>
+            <button class="pill" data-preset="shops">🏪 Boutiques</button>
+            <button class="pill" data-preset="all">🌟 Tout (5 797)</button>
             <button class="pill" data-preset="clear">Masquer</button>
           </div>
           <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-bottom:8px;">
@@ -1588,5 +1604,5 @@ window.LeonidaMap = (() => {
     scheduleDraw();
   });
 
-  return { mount, focusCategory, ensureLoaded, getSearchIndex, jumpToPlace, jumpToCard, buildOptimizedRoute, focusNearest, toggleTour };
+  return { mount, focusCategory, applyPreset, ensureLoaded, getSearchIndex, jumpToPlace, jumpToCard, buildOptimizedRoute, focusNearest, toggleTour };
 })();

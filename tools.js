@@ -340,6 +340,12 @@ window.TrackerTools = (() => {
         }
       }
     }
+    // 6b. 62 Codes de triche PS5
+    for (const ch of (report.cheats?.items || [])) {
+      if (`${ch.name || ''} ${ch.effect || ''} ${ch.condition || ''}`.toLowerCase().includes(low)) {
+        out.push({ kind: '🎮 Cheat Code', title: ch.name, sub: `${ch.unlocked ? '✅ Débloqué' : '🔒 ' + (ch.condition || '')}`, action: { tab: 'cheats' } });
+      }
+    }
     // 7. Lieux officiels de la carte (si déjà chargée)
     const mapIdx = window.LeonidaMap?.getSearchIndex?.() || [];
     let mapHits = 0;

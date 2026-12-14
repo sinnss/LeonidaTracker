@@ -303,6 +303,40 @@ def _builtin_answer(question: str, report: dict):
             actions,
         )
 
+    # 1c. Cheat codes lookup (all 62 official PS5 cheats synced with save!)
+    if any(w in q_norm for w in ('triche', 'cheat', 'code', 'super jump', 'rhino', 'lazer', 'bubblegum', 'nitro', 'munitions infinies')):
+        ch_data = (report or {}).get('cheats') or {}
+        ch_items = ch_data.get('items') or []
+        arrows = {'UP': '⬆️', 'DOWN': '⬇️', 'LEFT': '⬅️', 'RIGHT': '➡️'}
+        tokens = [t for t in re.split(r'[^a-z0-9]+', q_norm) if len(t) >= 3 and t not in {'code', 'codes', 'triche', 'cheat', 'cheats', 'comment', 'debloquer', 'activer', 'pour', 'gta', 'ps5'}]
+        hits = []
+        for it in ch_items:
+            hay = _norm(f"{it.get('name','')} {it.get('effect','')} {it.get('condition','')}")
+            sc = sum(5 if t in _norm(it.get('name','')) else (2 if t in hay else 0) for t in tokens)
+            if sc >= 4:
+                hits.append((sc, it))
+        hits.sort(key=lambda x: -x[0])
+        actions.append({'label': '🎮 Tous les 62 Codes de Triche', 'type': 'tab', 'tab': 'cheats'})
+        if hits:
+            lines_out = ["🎮 **Codes de triche correspondants (PS5 : `⬆️ Téléphone` → maintenir `L1 + R1` → croix) :**"]
+            for _, it in hits[:4]:
+                combo = ' '.join(arrows.get(b, b) for b in (it.get('buttons') or []))
+                st = '✅ Débloqué' if it.get('unlocked') else '🔒 Verrouillé'
+                lines_out.append(f"• **{it['name']}** ({st}) — `{combo}`\n  Effet : {it.get('effect','')}\n  Déblocage : {it.get('condition','')}")
+            lines_out.append("\n⚠️ *Rappel : activer un cheat désactive la sauvegarde et les trophées pour la session — fais toujours une save manuelle avant !*")
+            return '\n'.join(lines_out), actions
+        if ch_items:
+            return (
+                f"🎮 **Codes de triche GTA VI :** tu as déjà **`{ch_data.get('unlocked',0)} / {ch_data.get('total',62)}`** codes débloqués dans ta sauvegarde PS5 !\n\n"
+                "**Comment activer un code sur PS5 (après avoir fini l’histoire) :**\n"
+                "1. Appuie sur **⬆️ (Haut)** pour sortir le téléphone.\n"
+                "2. Maintiens **L1 + R1**.\n"
+                "3. Saisis la séquence sur la **croix directionnelle**.\n\n"
+                "⚠️ *Attention : les codes désactivent la sauvegarde et les trophées pour la session !*\n"
+                "💡 Ouvre l’onglet **🎮 Cheats & Secrets** pour voir les 62 codes, leurs flèches PS5 et comment débloquer chacun.",
+                actions,
+            )
+
     # 1b. Missables / Cheats / Pro Tips / Quick Trophies
     if any(w in q_norm for w in ('manquable', 'missable', 'cheat', 'triche', 'astuce', 'conseil', 'tyrone', 'rydeme', 'focus', 'accessibilite', 'balcon', 'positive mental')):
         actions.append({'label': '🏆 QG Platine & Bible Pro', 'type': 'tab', 'tab': 'trophies'})

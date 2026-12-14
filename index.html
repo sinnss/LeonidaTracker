@@ -1076,6 +1076,18 @@
       background: linear-gradient(135deg, rgba(255, 95, 135, 0.22), rgba(56, 232, 255, 0.14));
       box-shadow: 0 0 0 1px var(--pink);
     }
+    .cheat-key {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 26px;
+      height: 26px;
+      padding: 0 5px;
+      border-radius: 6px;
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      font-size: 13px;
+    }
   </style>
 </head>
 <body>
@@ -1123,6 +1135,7 @@
   <script src="/protips.js"></script>
   <script src="/charts.js"></script>
   <script src="/hub.js"></script>
+  <script src="/cheats.js"></script>
   <script src="/coach.js"></script>
   <script src="/wizard.js"></script>
   <script>
@@ -2270,12 +2283,14 @@
       const trsAll = r.trophies?.trophies || [];
       const trRem = trsAll.filter(t => t.state !== 'done' && !MANUAL_TROPHIES.has(t.id)).length;
 
+      const chUnlocked = r.cheats?.unlocked ?? 0;
       const tabs = [
         ['checklist', `🎯 Checklist 100 % (${ckRem} rest.)`],
         ['hub', '⚡ Hub & Quêtes'],
         ['map', '🗺️ Carte de Leonida'],
         ['charts', '📊 Graphiques'],
         ['trophies', `🏅 QG Platine (${trRem} rest.)`],
+        ['cheats', `🎮 Cheats & Secrets (${chUnlocked}/62)`],
         ['ps5', '📡 Synchro PS5'],
         ['planner', '📈 Évolution & Plan'],
         ['challenges', `🏆 Défis & Guides (${chRem} rest.)`],
@@ -2290,6 +2305,7 @@
       if (STATE.tab === 'checklist') content = renderChecklist(r);
       else if (STATE.tab === 'hub') content = window.LeonidaHub ? window.LeonidaHub.renderView(r) : '';
       else if (STATE.tab === 'charts') content = window.LeonidaCharts ? window.LeonidaCharts.renderView(r, STATE.history) : '';
+      else if (STATE.tab === 'cheats') content = window.LeonidaCheats ? window.LeonidaCheats.renderView(r) : '';
       else if (STATE.tab === 'map') content = '<div id="map-host"></div>';
       else if (STATE.tab === 'ps5') content = '<div id="ps5-host"></div>';
       else if (STATE.tab === 'planner') content = renderPlanner(r);
@@ -2302,7 +2318,7 @@
       else if (STATE.tab === 'trophies') content = renderTrophies(r);
 
       const showGlobalFilter = ['checklist', 'challenges', 'activities', 'collectibles', 'trophies'].includes(STATE.tab);
-      const showToolbar = !['map', 'ps5', 'planner', 'hub', 'charts'].includes(STATE.tab);
+      const showToolbar = !['map', 'ps5', 'planner', 'hub', 'charts', 'cheats'].includes(STATE.tab);
 
       $('#app').innerHTML = `
         ${renderHero(r)}
@@ -2334,6 +2350,8 @@
         window.LeonidaHub.bind(r, render);
       } else if (STATE.tab === 'charts' && window.LeonidaCharts) {
         window.LeonidaCharts.mount(r, STATE.history);
+      } else if (STATE.tab === 'cheats' && window.LeonidaCheats) {
+        window.LeonidaCheats.bind(render);
       }
 
       const proHud = document.getElementById('pro-open-hud');

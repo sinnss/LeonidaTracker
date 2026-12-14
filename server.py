@@ -304,6 +304,7 @@ def build_report(save_path: Path, meta: dict):
         ('garage', lambda: garage.read(b)),
         ('guns', lambda: guns.read(b)),
         ('levels', lambda: levels.read(b)),
+        ('cheats', lambda: challenges.read_cheats(b)),
     ]
 
     for key, fn in reader_list:
@@ -804,6 +805,39 @@ def build_report(save_path: Path, meta: dict):
     if mg_sync:
         map_sync['minigolf'] = mg_sync
 
+    # 62 GTA VI story-mode cheat codes (read-only live unlock status from PS5 save!)
+    cheats_raw = parts.get('cheats') or {}
+    cheats_items = []
+    def _cheat_cat(name):
+        n = (name or '').lower()
+        if any(w in n for w in ('ammo', 'reload', 'weapon', 'shotgun', 'explod', 'hauners h-at', 'force', 'incendiary')):
+            return 'weapons'
+        if any(w in n for w in ('ambulance', 'airboat', 'banshee', 'bmx', 'boomazoom', 'carbon', 'dominator', 'emerus', 'flamingo', 'pumper', 'taxi', 'lazer', 'bulldozer', 'mallard', 'golfer', 'rhino', 'sanchez', 'sparrow', 'speeder', 'thrax', 'bobber')):
+            return 'vehicles'
+        if any(w in n for w in ('time', 'weather')):
+            return 'world'
+        if any(w in n for w in ('golden hour', 'powdered', 'pinhole', 'neon', 'yesteryear', 'cataclysm', 'videotape', 'dark mirror', 'migraine', 'dollhouse', 'bubblegum', 'fast forward', 'fisheye', 'faded', 'pixel', 'hellscape')):
+            return 'filters'
+        return 'player'
+
+    for c in (cheats_raw.get('cheats') or []):
+        cheats_items.append({
+            'id': c.get('id'),
+            'name': c.get('name'),
+            'category': _cheat_cat(c.get('name')),
+            'buttons': c.get('buttons') or [],
+            'effect': c.get('effect') or '',
+            'condition': c.get('condition') or '',
+            'unlocked': bool(c.get('unlocked')),
+            'trackerDone': bool(c.get('trackerDone')),
+        })
+    cheats_payload = {
+        'total': len(cheats_items),
+        'unlocked': sum(1 for x in cheats_items if x['unlocked']),
+        'storyUnlocked': bool(cheats_raw.get('storyFlag')),
+        'items': cheats_items,
+    }
+
     report = {
         'generatedAt': datetime.now().strftime('%d/%m/%Y %H:%M:%S'),
         'readOnly': True,
@@ -898,6 +932,7 @@ def build_report(save_path: Path, meta: dict):
         },
         'garage': _summarize_garage(parts.get('garage')),
         'guns': _summarize_guns(parts.get('guns')),
+        'cheats': cheats_payload,
         'errors': errors,
     }
 
@@ -1230,6 +1265,9 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             return
         if parsed.path == '/hub.js':
             self._send_file(TRACKER_DIR / 'hub.js', 'application/javascript; charset=utf-8', allow_gzip=True)
+            return
+        if parsed.path == '/cheats.js':
+            self._send_file(TRACKER_DIR / 'cheats.js', 'application/javascript; charset=utf-8', allow_gzip=True)
             return
         if parsed.path == '/map/land.webp':
             self._send_file(MAP_DIR / 'land.webp', 'image/webp', cache_max_age=86400)
