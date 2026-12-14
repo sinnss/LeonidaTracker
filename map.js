@@ -96,6 +96,9 @@ window.LeonidaMap = (() => {
     route: [],         // optimized multi-stop route [{key, title, x, y, ...}]
     routeDistM: 0,
     customPin: null,   // right-click personal waypoint {x, y}
+    showHeatmap: false, // hot-zone density overlay for unfinished objectives
+    rulerMode: false,   // M key: click 2 points to measure distance & travel time
+    rulerPts: [],       // [{x, y}, {x, y}]
     cx: -3400,
     cy: 700,
     mpp: 22,
@@ -658,6 +661,35 @@ window.LeonidaMap = (() => {
     ctx.drawImage(M.baseCanvas, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+    // Optional Hot-Zone Farm Heatmap (glowing density halos on unfinished pins!)
+    if (M.showHeatmap) {
+      const halfW0 = w / 2, halfH0 = h / 2, invM0 = 1 / M.mpp;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const heatR = Math.max(24, Math.min(58, 220 / Math.max(2, one)));
+      for (const catId of M.enabled) {
+        const arr = M.pinCache[catId];
+        if (!arr) continue;
+        for (let i = 0; i < arr.length; i++) {
+          const p = arr[i];
+          if (p.saveDone || M.checked.has(p.key)) continue;
+          if (!pinMatchesCardFilter(p)) continue;
+          const sx = halfW0 + (p.x - M.cx) * invM0;
+          const sy = halfH0 - (p.y - M.cy) * invM0;
+          if (sx < -heatR || sx > w + heatR || sy < -heatR || sy > h + heatR) continue;
+          const g = ctx.createRadialGradient(sx, sy, 2, sx, sy, heatR);
+          g.addColorStop(0, 'rgba(255, 95, 135, 0.20)');
+          g.addColorStop(0.5, 'rgba(255, 154, 90, 0.09)');
+          g.addColorStop(1, 'rgba(255, 154, 90, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(sx, sy, heatR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
     // Pins (pre-indexed -> 120 FPS even with 4,000+ pins!)
     M.visiblePins = [];
     M.saveDoneActiveCount = 0;
@@ -759,6 +791,53 @@ window.LeonidaMap = (() => {
         ctx.fillStyle = '#090b12';
         ctx.fillText(String(idx + 1), sx, sy + 0.5);
       });
+    }
+
+    // Distance Ruler overlay (M key)
+    if (M.rulerPts.length) {
+      const pts = M.rulerPts.map(pt => worldToScreen(pt.x, pt.y));
+      ctx.save();
+      if (pts.length === 2) {
+        ctx.beginPath();
+        ctx.setLineDash([7, 5]);
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        ctx.lineTo(pts[1][0], pts[1][1]);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#38e8ff';
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const distM = Math.hypot(M.rulerPts[1].x - M.rulerPts[0].x, M.rulerPts[1].y - M.rulerPts[0].y);
+        const distTxt = distM >= 1000 ? `${(distM / 1000).toFixed(2).replace('.', ',')} km` : `${Math.round(distM)} m`;
+        const carSec = Math.max(1, Math.round(distM / 48));   // ~173 km/h fast car
+        const heliSec = Math.max(1, Math.round(distM / 78));  // ~280 km/h helicopter
+        const mx = (pts[0][0] + pts[1][0]) / 2;
+        const my = (pts[0][1] + pts[1][1]) / 2 - 14;
+        const badge = `📏 ${distTxt}  •  🚗 ~${carSec}s  •  🚁 ~${heliSec}s`;
+        ctx.font = '800 12px Segoe UI, sans-serif';
+        const bw = ctx.measureText(badge).width + 18;
+        ctx.fillStyle = 'rgba(9, 11, 18, 0.92)';
+        ctx.strokeStyle = '#38e8ff';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(mx - bw / 2, my - 13, bw, 26, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badge, mx, my);
+      }
+      pts.forEach(([sx, sy]) => {
+        ctx.beginPath();
+        ctx.arc(sx, sy, 6.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#38e8ff';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#090b12';
+        ctx.stroke();
+      });
+      ctx.restore();
     }
 
     // Custom right-click pin
@@ -1263,6 +1342,8 @@ window.LeonidaMap = (() => {
             <button class="btn" id="map-fit" title="Vue complète (0)">🗺️ Tout voir</button>
             ${M.playerPos ? '<button class="btn btn-primary" id="map-me" title="Centrer sur ma position">📍 Ma position</button><button class="btn" id="map-nearest" title="Trouver le point non fait le plus proche (N)">🎯 Plus proche</button>' : ''}
             <button class="btn" id="map-route" title="Tracer un itinéraire optimisé sur les 10 prochains points (R)">${M.route.length ? '✕ Tournée (' + M.route.length + ')' : '🧭 Tournée (10)'}</button>
+            <button class="btn ${M.showHeatmap ? 'btn-primary' : ''}" id="map-heatmap" title="Afficher les zones les plus denses en objectifs non faits">🔥 Zones</button>
+            <button class="btn ${M.rulerMode ? 'btn-primary' : ''}" id="map-ruler" title="Mesurer la distance & temps voiture/hélico entre 2 points (M)">📏 Mesurer</button>
             <button class="btn" id="map-theme" title="Basculer thème clair / sombre">${M.theme === 'dark' ? '☀️ Clair' : '🌙 Sombre'}</button>
             <button class="btn" id="map-labels" title="Afficher / masquer les villes">🏷️ Villes</button>
             <button class="btn" id="map-fs" title="Plein écran">${M.fullscreen ? '✕ Quitter plein écran' : '⛶ Plein écran'}</button>
@@ -1297,7 +1378,21 @@ window.LeonidaMap = (() => {
     const nearBtn = document.getElementById('map-nearest');
     if (nearBtn) nearBtn.onclick = () => { clearRoute(); focusNearestUnfinished(); };
     const routeBtn = document.getElementById('map-route');
-    if (routeBtn) routeBtn.onclick = () => { if (M.route.length) clearRoute(); else buildOptimizedRoute(10, true); };
+    if (routeBtn) routeBtn.onclick = () => { if (M.route.length) clearRoute(); else buildOptimizedRoute(Number(window.LeonidaSettings?.get('mapTourStops') || 10), true); };
+    const heatBtn = document.getElementById('map-heatmap');
+    if (heatBtn) heatBtn.onclick = () => {
+      M.showHeatmap = !M.showHeatmap;
+      heatBtn.classList.toggle('btn-primary', M.showHeatmap);
+      scheduleDraw();
+    };
+    const rulerBtn = document.getElementById('map-ruler');
+    if (rulerBtn) rulerBtn.onclick = () => {
+      M.rulerMode = !M.rulerMode;
+      if (!M.rulerMode) M.rulerPts = [];
+      rulerBtn.classList.toggle('btn-primary', M.rulerMode);
+      window.GTA6Tools?.toast?.(M.rulerMode ? '📏 Mode Règle actif : clique 2 points sur la carte' : 'Mode Règle désactivé');
+      scheduleDraw();
+    };
     const regSel = document.getElementById('map-region-select');
     if (regSel) regSel.onchange = (e) => focusRegion(e.target.value);
     const teamSel = document.getElementById('map-card-team-select');
@@ -1436,7 +1531,16 @@ window.LeonidaMap = (() => {
       M.dragging = false;
       if (!M.dragMoved) {
         const rect = M.canvas.getBoundingClientRect();
-        const hit = findPinAt(e.clientX - rect.left, e.clientY - rect.top);
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        if (M.rulerMode) {
+          const [wx, wy] = screenToWorld(mx, my);
+          if (M.rulerPts.length >= 2) M.rulerPts = [{ x: wx, y: wy }];
+          else M.rulerPts.push({ x: wx, y: wy });
+          scheduleDraw();
+          return;
+        }
+        const hit = findPinAt(mx, my);
         M.selectedPin = hit;
         renderPopup();
         scheduleDraw();
@@ -1459,6 +1563,10 @@ window.LeonidaMap = (() => {
         else if (e.key === 'r' || e.key === 'R') {
           const stops = Number(window.LeonidaSettings?.get('mapTourStops') || 10);
           if (M.route.length) clearRoute(); else buildOptimizedRoute(stops, true);
+        }
+        else if (e.key === 'm' || e.key === 'M') {
+          const rb = document.getElementById('map-ruler');
+          if (rb) rb.click();
         }
         else if (e.key === '+' || e.key === '=') zoomBy(1.4);
         else if (e.key === '-' || e.key === '_') zoomBy(1 / 1.4);

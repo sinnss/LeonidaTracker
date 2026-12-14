@@ -12,6 +12,7 @@ import sys
 import threading
 import unicodedata
 import urllib.parse
+import urllib.request
 import webbrowser
 from datetime import datetime
 from pathlib import Path
@@ -1224,6 +1225,12 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
         if parsed.path == '/protips.js':
             self._send_file(TRACKER_DIR / 'protips.js', 'application/javascript; charset=utf-8', allow_gzip=True)
             return
+        if parsed.path == '/charts.js':
+            self._send_file(TRACKER_DIR / 'charts.js', 'application/javascript; charset=utf-8', allow_gzip=True)
+            return
+        if parsed.path == '/hub.js':
+            self._send_file(TRACKER_DIR / 'hub.js', 'application/javascript; charset=utf-8', allow_gzip=True)
+            return
         if parsed.path == '/map/land.webp':
             self._send_file(MAP_DIR / 'land.webp', 'image/webp', cache_max_age=86400)
             return
@@ -1262,13 +1269,39 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             return
         if parsed.path == '/api/system/info':
             ver_file = LEONIDA_HOME / 'runtime' / 'version.txt'
-            ver = ver_file.read_text(encoding='utf-8').strip() if ver_file.is_file() else 'dev'
+            ver = ver_file.read_text(encoding='utf-8').strip() if ver_file.is_file() else '2.0.0-dev'
             self._send_json(200, {
                 'homeDir': str(LEONIDA_HOME),
                 'dataDir': str(SAVEGARAGE_DATA_DIR),
                 'version': ver,
                 'port': PORT,
             })
+            return
+        if parsed.path == '/api/system/check-update':
+            ver_file = LEONIDA_HOME / 'runtime' / 'version.txt'
+            cur_ver = ver_file.read_text(encoding='utf-8').strip() if ver_file.is_file() else '2.0.0'
+            cur_clean = cur_ver.split('-')[0].lstrip('v')
+            try:
+                req = urllib.request.Request(
+                    'https://api.github.com/repos/sinnss/LeonidaTracker/releases/latest',
+                    headers={'User-Agent': 'LeonidaTracker', 'Accept': 'application/vnd.github+json'},
+                )
+                with urllib.request.urlopen(req, timeout=3.5) as resp:
+                    rel = json.loads(resp.read().decode('utf-8', errors='replace'))
+                tag = str(rel.get('tag_name') or '').lstrip('v')
+                def _vt(s):
+                    return tuple(int(x) for x in re.findall(r'\d+', s)[:3])
+                has_new = bool(tag and _vt(tag) > _vt(cur_clean))
+                self._send_json(200, {
+                    'ok': True,
+                    'current': cur_clean,
+                    'latest': tag,
+                    'hasUpdate': has_new,
+                    'url': rel.get('html_url') or 'https://github.com/sinnss/LeonidaTracker/releases',
+                    'name': rel.get('name') or ('v' + tag),
+                })
+            except Exception as e:
+                self._send_json(200, {'ok': False, 'current': cur_clean, 'hasUpdate': False, 'error': str(e)})
             return
         if parsed.path == '/api/coach/status':
             qs = urllib.parse.parse_qs(parsed.query)
@@ -1371,7 +1404,11 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             url = str(body.get('url') or '').strip()
             u = urllib.parse.urlparse(url)
             host = (u.hostname or '').lower()
-            allowed_host = host == 'garlicsaves.com' or host.endswith('.garlicsaves.com')
+            allowed_host = (
+                host == 'garlicsaves.com'
+                or host.endswith('.garlicsaves.com')
+                or (host == 'github.com' and u.path.lower().startswith('/sinnss/leonidatracker'))
+            )
             if u.scheme != 'https' or not allowed_host:
                 self._send_json(400, {'error': 'URL non autorisée.'})
                 return

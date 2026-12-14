@@ -33,6 +33,19 @@ window.LeonidaSettings = (() => {
       pink: '#ff5f87', coral: '#ff9a5a', cyan: '#38e8ff',
       grad: 'none',
     },
+    synthwave: {
+      name: '🌴 Vice 1986 (Synthwave Violet & Magenta)',
+      bg: '#0d0618', card: '#170c29', card2: '#22123c',
+      pink: '#f43f97', coral: '#c084fc', cyan: '#22d3ee',
+      grad: 'radial-gradient(circle at 18% 0%, rgba(244, 63, 151, 0.22), transparent 42%), radial-gradient(circle at 86% 6%, rgba(34, 211, 238, 0.18), transparent 40%)',
+    },
+    daylight: {
+      name: '☀️ Leonida Jour (Thème Clair)',
+      bg: '#f1f5f9', card: '#ffffff', card2: '#e2e8f0',
+      text: '#0f172a', muted: '#475569', border: 'rgba(15, 23, 42, 0.12)', borderStrong: 'rgba(15, 23, 42, 0.24)',
+      pink: '#e11d48', coral: '#ea580c', cyan: '#0284c7',
+      grad: 'radial-gradient(circle at 12% 0%, rgba(225, 29, 72, 0.08), transparent 36%), radial-gradient(circle at 88% 5%, rgba(2, 132, 199, 0.08), transparent 36%)',
+    },
   };
 
   const DEFAULTS = {
@@ -117,6 +130,10 @@ window.LeonidaSettings = (() => {
     root.style.setProperty('--coral', t.coral);
     root.style.setProperty('--cyan', t.cyan);
     root.style.setProperty('--bg-grad', t.grad);
+    root.style.setProperty('--text', t.text || '#eef2ff');
+    root.style.setProperty('--muted', t.muted || '#94a3b8');
+    root.style.setProperty('--border', t.border || 'rgba(255, 255, 255, 0.08)');
+    root.style.setProperty('--border-strong', t.borderStrong || 'rgba(255, 255, 255, 0.16)');
 
     root.style.fontSize = (Number(cfg.fontScale) || 100) + '%';
     document.body.classList.toggle('density-compact', cfg.density === 'compact');
@@ -557,6 +574,14 @@ window.LeonidaSettings = (() => {
 
         <div class="set-row">
           <div>
+            <div class="set-lbl">🔄 Mises à jour GitHub (LeonidaTracker)</div>
+            <div class="set-desc">Vérifie en 1 clic si une nouvelle version officielle est disponible sur GitHub.</div>
+          </div>
+          <button class="btn" id="set-check-update">🔄 Vérifier MAJ</button>
+        </div>
+
+        <div class="set-row">
+          <div>
             <div class="set-lbl">🪄 Assistant de 1er lancement</div>
             <div class="set-desc">Relance la configuration guidée en 4 étapes (Langue → Pare-feu → GarlicSaves → PS5).</div>
           </div>
@@ -699,6 +724,24 @@ window.LeonidaSettings = (() => {
 
     const impBtn = modalEl.querySelector('#set-backup-import');
     if (impBtn) impBtn.onclick = () => window.GTA6Tools?.importBackup?.();
+
+    const updBtn = modalEl.querySelector('#set-check-update');
+    if (updBtn) updBtn.onclick = async () => {
+      updBtn.textContent = '⏳ Vérification…';
+      try {
+        const r = await fetch('/api/system/check-update');
+        const d = await r.json();
+        if (d.hasUpdate) {
+          window.GTA6Tools?.toast?.(`✨ Nouvelle version v${d.latest} disponible sur GitHub !`);
+          fetch('/api/system/open-url', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: d.url }) });
+        } else {
+          window.GTA6Tools?.toast?.(`✅ Tu es déjà à jour (v${d.current}) !`);
+        }
+      } catch (_) {
+        window.GTA6Tools?.toast?.('Impossible de vérifier GitHub hors ligne.');
+      }
+      updBtn.textContent = '🔄 Vérifier MAJ';
+    };
 
     const wizBtn = modalEl.querySelector('#set-open-wizard');
     if (wizBtn) wizBtn.onclick = () => { close(); window.LeonidaWizard?.open?.(0); };
