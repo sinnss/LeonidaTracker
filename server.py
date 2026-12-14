@@ -1,0 +1,1301 @@
+# -*- coding: utf-8 -*-
+"""GTA 6 Progress Tracker (Read-Only) - Reads decrypted PS5 saves from Save Garage without ever modifying them."""
+import base64
+import gzip
+import http.server
+import json
+import os
+import struct
+import subprocess
+import sys
+import threading
+import urllib.parse
+import webbrowser
+from datetime import datetime
+from pathlib import Path
+
+TRACKER_DIR = Path(__file__).resolve().parent
+_ENV_SG_ROOT = os.environ.get('LEONIDA_SG_ROOT')
+if _ENV_SG_ROOT:
+    SAVE_GARAGE_APP = Path(_ENV_SG_ROOT) / 'app'
+elif (TRACKER_DIR.parent / 'save-garage' / 'app').is_dir():
+    SAVE_GARAGE_APP = TRACKER_DIR.parent / 'save-garage' / 'app'
+else:
+    SAVE_GARAGE_APP = TRACKER_DIR.parent / 'save-garage' / 'SaveGarage' / 'app'
+
+LEONIDA_HOME = Path(os.environ['LEONIDA_HOME']) if os.environ.get('LEONIDA_HOME') else TRACKER_DIR
+LEONIDA_HOME.mkdir(parents=True, exist_ok=True)
+SAVEGARAGE_DATA_DIR = Path(os.environ['SAVEGARAGE_DATA']) if os.environ.get('SAVEGARAGE_DATA') else (SAVE_GARAGE_APP / 'data')
+
+if str(TRACKER_DIR) not in sys.path:
+    sys.path.insert(0, str(TRACKER_DIR))
+for sub in ('engine', os.path.join('engine', 'workers'), 'vendor'):
+    p = str(SAVE_GARAGE_APP / sub)
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import activities
+import activities2
+import challenges
+import checklist
+import collectibles2 as collectibles
+import compendium
+import discovery
+import fencing
+import gangs
+import garage
+import guns
+import gyms
+import hoops
+import levels
+import money
+import player
+import robberies
+import savedit
+import savetimes
+import sidemissions
+import socialposts
+import tasks
+import teleport
+import trophydata
+import vehicles_compendium
+
+import coach_engine
+import guides
+import ps5_bridge
+
+MAP_DIR = SAVE_GARAGE_APP / 'ui' / 'map'
+HISTORY_FILE = LEONIDA_HOME / 'history.json'
+
+PORT = int(os.environ.get('GTA6_TRACKER_PORT', '7284'))
+HOST = '127.0.0.1'
+
+# French translations for the 35 official 100% checklist lines & sections
+SECTION_FR = {
+    'STORY & TASKS': 'Histoire & Tâches',
+    'EXPLORATION & ACTIVITIES': 'Exploration & Activités',
+    'DISCOVERY': 'Découvertes & Compendium',
+}
+
+CHECKLIST_FR = {
+    'story': 'Histoire principale',
+    'optionaltasks': 'Tâches optionnelles terminées',
+    'gangs': 'Opérations de gangs nettoyées',
+    'bankjobs': 'Braquages de banques terminés',
+    'paydayloans': 'Braquages de prêts sur salaire terminés',
+    'smashngrabs': 'Casses express (Smash \'n\' Grabs)',
+    'stickups': 'Braquages de commerces (Stick Ups)',
+    'narcotics': 'Recel de stupéfiants',
+    'jewelry': 'Recel de bijoux',
+    'markedbills': 'Blanchiment de billets marqués',
+    'vaults': 'Coffres-forts braqués',
+    'vehiclesfenced': 'Recel de véhicules',
+    'kenton': 'Collections Kenton complétées',
+    'cardsets': 'Sets de cartes à collectionner trouvés',
+    'waink': 'Lieux WAiNK scannés',
+    'underwater': 'Découvertes sous-marines',
+    'magazines': 'Magazines, livres & comics trouvés',
+    'meditation': 'Spots de méditation terminés',
+    'flamingos_or_playlists_1': 'Flamants de cocaïne détruits / Playlists uniques (1)',
+    'flamingos_or_playlists_2': 'Flamants de cocaïne détruits / Playlists uniques (2)',
+    'styles': 'Styles découverts',
+    'races': 'Courses uniques remportées',
+    'racechallenges': 'Médailles d’or — Défis de course',
+    'shootingranges': 'Médailles d’or — Stands de tir',
+    'videogames': 'Jeux d’arcade joués',
+    'pool': 'Adversaires de billard battus',
+    'minigolf': 'Parcours de mini-golf joués',
+    'hoops': 'Paniers de basket réussis',
+    'drones': 'Contre-la-montre de drones terminés',
+    'stunts': 'Cascades uniques réussies',
+    'challenges': 'Défis terminés (70 requis sur 80)',
+    'bret': 'Cibles de Bret (Target Decks)',
+    'vehicles': 'Véhicules de base découverts',
+    'weapons': 'Armes standards découvertes',
+    'animals': 'Animaux découverts',
+}
+
+STUNT_FR = {
+    'jumps': 'Sauts uniques',
+    'base': 'Base jumps (parachute)',
+    'bridges': 'Vols sous les ponts & vols sur la tranche',
+}
+
+ACT2_FR = {
+    'videogames': 'Jeux d’arcade',
+    'races': 'Courses de rue / tout-terrain',
+    'racechallenges': 'Défis de course (Or)',
+    'shootingranges': 'Stands de tir (Or)',
+    'pool': 'Adversaires de billard',
+    'minigolf': 'Parcours de mini-golf',
+    'drones': 'Courses de drones',
+    'bret': 'Target Decks de Bret',
+}
+
+COLLECTIBLE_FR = {
+    'magazines': 'Magazines, livres & comics',
+    'bookswaps': 'Échanges de livres (Book Swaps)',
+    'cards': 'Cartes à collectionner (15 sets)',
+    'watches': 'Montres de luxe (Styles)',
+    'magazinestyles': 'Styles de magazines',
+    'flamingos': 'Flamants de cocaïne',
+    'underwater': 'Découvertes sous-marines',
+    'waink': 'Lieux WAiNK à scanner',
+    'playlists': 'Playlists musicales uniques',
+    'kenton': 'Trésors de Kenton (5 sets)',
+    'extras': 'Collectibles bonus (Ahol, doublons, météorites)',
+    'scantargets': 'Cibles de scan (Sous-marin + WAiNK)',
+    'unidentified': 'Collectibles non identifiés',
+}
+
+COMPENDIUM_FR = {
+    'animals': 'Animaux',
+    'vehicles': 'Véhicules',
+    'weapons': 'Armes',
+}
+
+REPORT_CACHE = {}
+
+
+def parse_param_sfo(sfo_path: Path):
+    """Lightweight read-only parser for PS5 param.sfo (extracts SUBTITLE and PARAMS)."""
+    out = {}
+    if not sfo_path.is_file():
+        return out
+    try:
+        raw = sfo_path.read_bytes()
+        if len(raw) < 20 or raw[:4] != b'\x00PSF':
+            return out
+        key_off, data_off, count = struct.unpack_from('<III', raw, 8)
+        for i in range(count):
+            entry_off = 20 + i * 16
+            if entry_off + 16 > len(raw):
+                break
+            k_off, fmt, d_len, d_max, d_off = struct.unpack_from('<HHIII', raw, entry_off)
+            k_start = key_off + k_off
+            k_end = raw.find(b'\x00', k_start)
+            if k_end == -1:
+                continue
+            key = raw[k_start:k_end].decode('utf-8', errors='replace')
+            val_raw = raw[data_off + d_off:data_off + d_off + d_len]
+            if fmt in (0x0204, 0x0004):
+                out[key] = val_raw.rstrip(b'\x00').decode('utf-8', errors='replace')
+            elif fmt == 0x0404 and len(val_raw) == 4:
+                out[key] = struct.unpack('<I', val_raw)[0]
+            else:
+                out[key] = val_raw
+    except Exception:
+        pass
+    return out
+
+
+def discover_saves():
+    """Find all decrypted GTA 6 story saves stored locally (strictly read-only)."""
+    roots = []
+    for candidate in (
+        SAVEGARAGE_DATA_DIR / 'consoles',
+        SAVE_GARAGE_APP / 'data' / 'consoles',
+    ):
+        if candidate not in roots:
+            roots.append(candidate)
+    local_app = os.environ.get('LOCALAPPDATA')
+    if local_app:
+        roots.append(Path(local_app) / 'SaveGarage' / 'consoles')
+
+    found = []
+    seen = set()
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for dec_dir in root.glob('*/sessions/*/dec/*'):
+            if not dec_dir.is_dir():
+                continue
+            slot_folder = dec_dir.name
+            candidates = []
+            mem = dec_dir / 'memory.dat'
+            if mem.is_file():
+                candidates.append(mem)
+            for sarc in sorted(dec_dir.glob('SARC*')):
+                if sarc.is_file():
+                    candidates.append(sarc)
+            for f in candidates:
+                resolved = str(f.resolve())
+                if resolved in seen:
+                    continue
+                seen.add(resolved)
+                try:
+                    st = f.stat()
+                    sfo = parse_param_sfo(dec_dir / 'sce_sys' / 'param.sfo')
+                    saved_at = None
+                    if sfo.get('PARAMS'):
+                        try:
+                            saved_at = savetimes.from_params(sfo.get('PARAMS'))
+                        except Exception:
+                            saved_at = None
+                    session_name = dec_dir.parents[1].name
+                    label = sfo.get('SUBTITLE') or slot_folder
+                    # Quick overall % check
+                    overall_pct = None
+                    try:
+                        b = f.read_bytes()
+                        ck = checklist.read(b, items=False)
+                        overall_pct = round(float(ck['overall']['stored']), 2)
+                    except Exception:
+                        overall_pct = None
+                    found.append({
+                        'id': resolved,
+                        'slot': slot_folder,
+                        'file': f.name,
+                        'session': session_name,
+                        'subtitle': label,
+                        'savedAt': saved_at,
+                        'mtime': st.st_mtime,
+                        'mtimeIso': datetime.fromtimestamp(st.st_mtime).strftime('%d/%m/%Y %H:%M'),
+                        'size': st.st_size,
+                        'overall': overall_pct,
+                        'isAutosave': slot_folder == 'sdimg_sce_sdmemory',
+                    })
+                except Exception:
+                    continue
+
+    found.sort(key=lambda x: (x['session'], x['mtime']), reverse=True)
+    for idx, item in enumerate(found):
+        item['index'] = idx
+    return found
+
+
+def build_report(save_path: Path, meta: dict):
+    """Run all Save Garage read-only analyzers on the decrypted save and normalize for the French tracker UI."""
+    st = save_path.stat()
+    cache_key = (str(save_path), st.st_mtime_ns, st.st_size)
+    if cache_key in REPORT_CACHE:
+        return REPORT_CACHE[cache_key]
+
+    b = save_path.read_bytes()
+    parts = {}
+    errors = {}
+
+    reader_list = [
+        ('stunts', lambda: savedit.stunts(savedit.section(b, money.SEC_STAT))),
+        ('compendium', lambda: compendium.read(b)),
+        ('discovery', lambda: discovery.read(b)),
+        ('challenges', lambda: challenges.read(b)),
+        ('gyms', lambda: gyms.read(b)),
+        ('activities', lambda: activities.read(b)),
+        ('tasks', lambda: tasks.read(b)),
+        ('gangs', lambda: gangs.read(b)),
+        ('robberies', lambda: robberies.read(b)),
+        ('fencing', lambda: fencing.read(b)),
+        ('activities2', lambda: activities2.read(b)),
+        ('hoops', lambda: hoops.read(b)),
+        ('vehicles', lambda: vehicles_compendium.read(b)),
+        ('collectibles', lambda: collectibles.read(b)),
+        ('missedEvents', lambda: socialposts.read(b)),
+        ('sidemissions', lambda: sidemissions.read(b)),
+        ('trophies', lambda: trophydata.read(b)),
+        ('player', lambda: player.read(b)),
+        ('money', lambda: money.scan(b)),
+        ('teleport', lambda: teleport.read(b)),
+        ('garage', lambda: garage.read(b)),
+        ('guns', lambda: guns.read(b)),
+        ('levels', lambda: levels.read(b)),
+    ]
+
+    for key, fn in reader_list:
+        try:
+            parts[key] = fn()
+        except Exception as e:
+            parts[key] = None
+            errors[key] = str(e)
+
+    ck = checklist.read(b, parts=parts)
+
+    # Enrich checklist lines with French labels + map category links
+    ck_lines = []
+    for ln in ck.get('lines', []):
+        item = dict(ln)
+        item['labelFr'] = CHECKLIST_FR.get(ln['key'], ln['label'])
+        item['sectionFr'] = SECTION_FR.get(ln['section'], ln['section'])
+        item['mapCat'] = guides.CHECKLIST_MAP_CAT.get(ln['key'])
+        ck_lines.append(item)
+
+    # Enrich all 80 challenges with French titles, objectives, tips & map links
+    ch_raw = parts.get('challenges')
+    ch_enriched = None
+    if isinstance(ch_raw, dict):
+        ch_enriched = dict(ch_raw)
+        cats_out = []
+        for cat in ch_raw.get('categories') or []:
+            cat_copy = dict(cat)
+            cat_key = cat.get('key')
+            cat_fr = {
+                'combat': 'Combat',
+                'criminal': 'Criminel',
+                'exploration': 'Exploration',
+                'fitness': 'Fitness',
+                'shopping': 'Shopping',
+                'sports': 'Sports',
+                'survival': 'Survie',
+                'vehicle': 'Véhicules',
+            }.get(cat_key, cat.get('label'))
+            cat_copy['labelFr'] = cat_fr
+            guide_map = guides.CHALLENGE_GUIDES.get(cat_key, {})
+            ch_list = []
+            for c in cat.get('challenges') or []:
+                cc = dict(c)
+                n = c.get('n')
+                g = guide_map.get(n)
+                if g:
+                    cc['titleFr'], cc['titleEn'], cc['objectiveFr'], cc['tipFr'], cc['mapCat'] = g
+                    if not cc.get('title') or str(cc.get('title')).lower().endswith('challenge ' + str(n)):
+                        cc['title'] = cc['titleEn']
+                    if not cc.get('description'):
+                        cc['description'] = cc['objectiveFr']
+                ch_list.append(cc)
+            cat_copy['challenges'] = ch_list
+            cats_out.append(cat_copy)
+        ch_enriched['categories'] = cats_out
+
+    # Player position for the official map
+    tp_raw = parts.get('teleport') or {}
+    player_pos = None
+    if isinstance(tp_raw.get('position'), (list, tuple)) and len(tp_raw['position']) >= 2:
+        pos = tp_raw['position']
+        player_pos = {
+            'x': pos[0],
+            'y': pos[1],
+            'z': pos[2] if len(pos) > 2 else 0,
+            'character': tp_raw.get('character'),
+            'area': tp_raw.get('area'),
+        }
+    elif isinstance(tp_raw.get('position'), dict) and 'x' in tp_raw['position']:
+        pos = tp_raw['position']
+        player_pos = {
+            'x': pos.get('x'),
+            'y': pos.get('y'),
+            'z': pos.get('z', 0),
+            'character': tp_raw.get('character'),
+            'area': tp_raw.get('area'),
+        }
+
+    # Enrich stunts
+    stunts_raw = parts.get('stunts') or {}
+    stunt_map = {'jumps': 'stunt-jumps', 'base': 'base-jumps', 'bridges': 'under-bridges'}
+    stunt_groups = []
+    for g in stunts_raw.get('groups') or []:
+        sg = dict(g)
+        sg['labelFr'] = STUNT_FR.get(g.get('id'), g.get('label'))
+        sg['mapCat'] = stunt_map.get(g.get('id'))
+        sg.pop('doneKeys', None)
+        stunt_groups.append(sg)
+
+    # Enrich activities2
+    act2_raw = parts.get('activities2') or {}
+    act2_map = {
+        'videogames': 'arcade', 'races': 'races', 'racechallenges': 'races',
+        'shootingranges': 'shooting-ranges', 'pool': 'pool', 'minigolf': 'minigolf',
+        'drones': 'drone-races',
+    }
+    act2_lines = []
+    for ln in act2_raw.get('lines') or []:
+        al = {
+            'key': ln.get('key'),
+            'label': ln.get('label'),
+            'labelFr': ACT2_FR.get(ln.get('key'), ln.get('label')),
+            'mapCat': act2_map.get(ln.get('key')),
+            'done': ln.get('done', 0),
+            'of': ln.get('of') or ln.get('itemsTotal') or 0,
+            'itemsTotal': ln.get('itemsTotal', 0),
+            'items': ln.get('items') or [],
+        }
+        act2_lines.append(al)
+
+    # Enrich collectibles
+    col_raw = parts.get('collectibles') or {}
+    col_map = {
+        'magazines': 'reading', 'bookswaps': 'book-swaps', 'cards': 'cards',
+        'watches': 'watches', 'magazinestyles': 'style-magazines', 'flamingos': 'flamingos',
+        'underwater': 'underwater', 'waink': 'landmarks', 'playlists': 'playlists',
+        'kenton': 'kenton', 'extras': 'doubloons',
+    }
+    col_cats = []
+    for c in col_raw.get('categories') or []:
+        line_info = c.get('line') or {}
+        col_cats.append({
+            'key': c.get('key'),
+            'label': c.get('label'),
+            'labelFr': COLLECTIBLE_FR.get(c.get('key'), c.get('label')),
+            'mapCat': col_map.get(c.get('key')),
+            'found': c.get('found', 0),
+            'entries': c.get('entries', 0),
+            'checklistValue': line_info.get('value'),
+            'checklistOf': line_info.get('of'),
+            'checklistPercent': line_info.get('percent'),
+            'named': list((c.get('named') or {}).keys()) if isinstance(c.get('named'), dict) else [],
+            'sets': c.get('sets'),
+        })
+
+    # Enrich compendium (animals, vehicles, weapons)
+    comp_raw = parts.get('compendium') or {}
+    comp_groups = []
+    for t in comp_raw.get('types') or []:
+        entries = []
+        for e in t.get('entries') or []:
+            entries.append({
+                'id': e.get('id'),
+                'label': e.get('label') or e.get('name') or e.get('id'),
+                'discovered': bool(e.get('discovered')),
+                'grade': e.get('grade'),
+            })
+        entries.sort(key=lambda x: (x['discovered'], (x['label'] or '').lower()))
+        comp_groups.append({
+            'group': t.get('group'),
+            'labelFr': COMPENDIUM_FR.get(t.get('group'), t.get('group')),
+            'discovered': t.get('discovered', 0),
+            'candidates': t.get('candidates', len(entries)),
+            'entries': entries,
+        })
+
+    # Gangs breakdown
+    gangs_raw = parts.get('gangs') or {}
+    gang_locs = gangs_raw.get('locations') or []
+    gang_summary = gangs_raw.get('allGangs') or {}
+
+    # Side missions & tasks
+    sm_raw = parts.get('sidemissions') or {}
+    tasks_raw = parts.get('tasks') or {}
+
+    # Money balances (safe summary, no account IDs)
+    money_raw = parts.get('money') or {}
+    money_kind_fr = {
+        'bank': 'Compte BuckMe',
+        'savings': 'Épargne familiale',
+        'cash': 'Argent liquide',
+        'stash': 'Planque',
+        'pending': 'En attente',
+    }
+    balances = []
+    total_money = 0
+    for it in money_raw.get('items') or []:
+        if isinstance(it, dict) and 'value' in it:
+            kind = it.get('kind') or ''
+            val = int(it.get('value') or 0)
+            if kind in ('bank', 'savings', 'cash', 'stash'):
+                total_money += val
+            lbl = money_kind_fr.get(kind) or it.get('label') or kind
+            if val > 0 or kind in ('bank', 'savings', 'cash'):
+                balances.append({'kind': kind, 'label': lbl, 'value': val})
+
+    # Enrich robberies & fencing with French labels + map links
+    rob_extra_fr = {
+        'convenience': ('Supérettes entièrement braquées', 'convenience'),
+        'liquor': ('Magasins d’alcool entièrement braqués', 'liquor'),
+        'convenience_locations': ('Supérettes entièrement braquées', 'convenience'),
+        'liquor_locations': ('Magasins d’alcool entièrement braqués', 'liquor'),
+    }
+    rob_lines_out = []
+    for rl in (parts.get('robberies') or {}).get('lines') or []:
+        r2 = dict(rl)
+        rk = str(rl.get('key') or '')
+        rlbl = str(rl.get('label') or '')
+        if rk in CHECKLIST_FR:
+            r2['labelFr'] = CHECKLIST_FR[rk]
+            r2['mapCat'] = guides.CHECKLIST_MAP_CAT.get(rk)
+        elif rk in rob_extra_fr:
+            r2['labelFr'], r2['mapCat'] = rob_extra_fr[rk]
+        elif 'CONVENIENCE' in rlbl.upper():
+            r2['labelFr'], r2['mapCat'] = 'Supérettes entièrement braquées', 'convenience'
+        elif 'LIQUOR' in rlbl.upper():
+            r2['labelFr'], r2['mapCat'] = 'Magasins d’alcool entièrement braqués', 'liquor'
+        else:
+            r2['labelFr'] = rlbl
+            r2['mapCat'] = guides.CHECKLIST_MAP_CAT.get(rk)
+        rob_lines_out.append(r2)
+
+    fence_lines_out = []
+    for fln in (parts.get('fencing') or {}).get('lines') or []:
+        f2 = dict(fln)
+        f2['labelFr'] = CHECKLIST_FR.get(fln.get('key'), fln.get('label'))
+        fence_lines_out.append(f2)
+
+    # Hoops scored vs total per county
+    hoops_raw = parts.get('hoops') or {}
+    hoops_by_county = {}
+    for hp in hoops_raw.get('hoops') or []:
+        cnty = hp.get('county') or 'Autre'
+        entry = hoops_by_county.setdefault(cnty, {'scored': 0, 'total': 0})
+        entry['total'] += 1
+        if hp.get('scored'):
+            entry['scored'] += 1
+
+    # Player summary
+    pl_raw = parts.get('player') or {}
+    characters = []
+    for ch in pl_raw.get('characters') or []:
+        characters.append({
+            'key': ch.get('key'),
+            'name': ch.get('name'),
+            'meter': ch.get('meter'),
+            'skills': ch.get('skills'),
+            'profile': ch.get('profile'),
+            'profileTier': ch.get('profileTier'),
+        })
+
+    # Trophies (enriched with French Platinum guides + automatic save detection for story/waink/cards/gangs/strength)
+    tr_raw = parts.get('trophies') or {}
+    ck_by_key = {ln['key']: ln for ln in ck_lines}
+    story_complete = bool((ck_by_key.get('story') or {}).get('done'))
+    story_trophy_ids = {
+        'just_like_paradise', 'paradise_lost', 'tits_ass_drug_money', 'vice_city_baby',
+        'top_of_the_world_ma', 'you_gotta_know', 'trust', 'break_the_bank',
+        'family_matters', 'dwnfall', 'hi_jacked', 'snow_storm',
+    }
+    # Distinct gangs hit at least once
+    gangs_hit_set = {loc.get('gang') for loc in gang_locs if loc.get('gang') and (loc.get('cleared') or (loc.get('hits') or 0) > 0)}
+    total_gangs_count = len({g.get('key') for g in (gangs_raw.get('gangs') or []) if g.get('key')}) or 9
+    # Strength levels for Personal Best
+    lv_raw = parts.get('levels') or {}
+    strength_vals = []
+    for ch_lv in lv_raw.get('characters') or []:
+        st_obj = (ch_lv.get('levels') or {}).get('strength') or {}
+        if isinstance(st_obj.get('value'), (int, float)):
+            strength_vals.append(int(st_obj['value']))
+
+    trophies_out = []
+    for t in tr_raw.get('trophies') or []:
+        t2 = dict(t)
+        tid = t2.get('id')
+        tg = guides.TROPHY_GUIDES.get(tid)
+        if tg:
+            t2['category'], t2['reqFr'], t2['tipFr'], t2['mapCat'], t2['tabLink'] = tg
+        else:
+            t2['category'] = 'Divers'
+            t2['reqFr'] = t2.get('req')
+            t2['tipFr'] = ''
+            t2['mapCat'] = None
+            t2['tabLink'] = None
+
+        # Extra automatic detection from save data
+        if t2.get('state') is None:
+            if tid in story_trophy_ids and story_complete:
+                t2['state'] = 'done'
+                t2['autoSource'] = 'Histoire 100 %'
+            elif tid == 'you_wainker' and 'waink' in ck_by_key:
+                w = ck_by_key['waink']
+                val = int(w.get('value') or 0)
+                t2['state'] = 'done' if val >= 100 else ('partial' if val > 0 else 'none')
+                t2['detail'] = {'value': val, 'of': 100, 'unit': 'count'}
+            elif tid == 'dont_touch_my_deck' and 'cardsets' in ck_by_key:
+                cs = ck_by_key['cardsets']
+                val = int(cs.get('value') or 0)
+                t2['state'] = 'done' if val >= 3 else ('partial' if val > 0 else 'none')
+                t2['detail'] = {'value': val, 'of': 3, 'unit': 'count'}
+            elif tid == 'pest_control':
+                hit_n = len(gangs_hit_set)
+                t2['state'] = 'done' if hit_n >= total_gangs_count else ('partial' if hit_n > 0 else 'none')
+                t2['detail'] = {'value': hit_n, 'of': total_gangs_count, 'unit': 'count'}
+            elif tid == 'personal_best' and len(strength_vals) == 2:
+                tot_str = sum(min(v, 4) for v in strength_vals)
+                t2['state'] = 'done' if min(strength_vals) >= 4 else ('partial' if tot_str > 0 else 'none')
+                t2['detail'] = {'value': tot_str, 'of': 8, 'unit': 'count'}
+        trophies_out.append(t2)
+
+    tr_awards = tr_raw.get('awards')
+    tr_summary = dict(tr_raw.get('summary') or {})
+    tr_summary['autoDone'] = sum(1 for t in trophies_out if t.get('state') == 'done')
+    tr_summary['autoPartial'] = sum(1 for t in trophies_out if t.get('state') == 'partial')
+    tr_summary['awards'] = tr_awards
+
+    # Automatic PS5 save -> map pin status sync (operations, gyms, robberies)
+    map_sync = {}
+
+    def _norm(txt):
+        return ' '.join(str(txt or '').lower().replace("’", "'").split())
+
+    # 1. Gang operations
+    op_sync = {}
+    op_aliases = {
+        'barbershop weed front': 'Backroom Weed Front',
+        'cigar import': 'Cigar Import Front',
+        "janjak's garage": "JanJak's Garage",
+        'nova auto junkyard': 'M7 Compound',
+    }
+    gang_by_name = {}
+    for loc in gang_locs:
+        for k in (loc.get('mapName'), loc.get('label')):
+            if k:
+                gang_by_name[_norm(k)] = loc
+    for m_name, s_name in op_aliases.items():
+        if _norm(s_name) in gang_by_name:
+            gang_by_name[m_name] = gang_by_name[_norm(s_name)]
+    for key_norm, loc in gang_by_name.items():
+        ent = loc.get('enterprise') or {}
+        tasks_info = ent.get('tasks') or {}
+        st_lbl = 'done' if loc.get('cleared') else ('partial' if loc.get('discovered') or (loc.get('hits') or 0) > 0 else 'todo')
+        detail = f"Objets : {tasks_info.get('resolved', 0)}/{tasks_info.get('of', '?')}" if tasks_info else (loc.get('state') or '')
+        op_sync[key_norm] = {'status': st_lbl, 'detail': detail}
+    map_sync['operations'] = op_sync
+
+    # 2. Gyms
+    gym_sync = {}
+    gym_aliases = {
+        'ajax gym / lawton theater': 'Ajax Gym',
+        'aichi condominiums outdoor gym': 'Aichi',
+        'vice seven condominiums gym': 'Vice Seven Gym',
+        'y hotel fitness club': 'Zenith at the Y Hotel',
+        'grand majestic gym': 'Grand Majestic Gym (Majestic Hotel)',
+    }
+    gyms_list = (parts.get('gyms') or {}).get('gyms') or []
+    gym_by_name = {_norm(g.get('label')): g for g in gyms_list if g.get('label')}
+    for m_name, s_name in gym_aliases.items():
+        if _norm(s_name) in gym_by_name:
+            gym_by_name[m_name] = gym_by_name[_norm(s_name)]
+    for key_norm, g in gym_by_name.items():
+        gym_sync[key_norm] = {
+            'status': 'done' if g.get('owned') else 'todo',
+            'detail': 'Abonné dans la save' if g.get('owned') else 'Pas encore abonné',
+        }
+    map_sync['gyms'] = gym_sync
+
+    # 3. Robberies (banks, big-banks, payday-loans, jewelry, convenience, liquor, pawn-shops, fast-food)
+    rb_locs = (parts.get('robberies') or {}).get('locations') or []
+    rb_sync = {}
+    for loc in rb_locs:
+        lbl = loc.get('label')
+        if not lbl:
+            continue
+        if loc.get('fullyHit'):
+            st_lbl = 'done'
+        elif loc.get('hit'):
+            st_lbl = 'partial'
+        else:
+            st_lbl = 'todo'
+        bits = []
+        if loc.get('registers'):
+            bits.append('Caisses ✅')
+        if loc.get('safe'):
+            bits.append('Coffre ✅')
+        if loc.get('vault'):
+            bits.append('Chambre forte ✅')
+        rb_sync[_norm(lbl)] = {
+            'status': st_lbl,
+            'detail': ' • '.join(bits) if bits else ('Déjà tenté' if loc.get('hit') else 'Pas encore braqué'),
+        }
+    for cat_key in ('banks', 'big-banks', 'payday-loans', 'jewelry', 'convenience', 'liquor', 'pawn-shops', 'fast-food'):
+        map_sync[cat_key] = rb_sync
+
+    report = {
+        'generatedAt': datetime.now().strftime('%d/%m/%Y %H:%M:%S'),
+        'readOnly': True,
+        'meta': {
+            'slot': meta.get('slot'),
+            'subtitle': meta.get('subtitle'),
+            'savedAt': meta.get('savedAt'),
+            'session': meta.get('session'),
+            'mtimeIso': meta.get('mtimeIso'),
+            'overallStored': ck.get('overall', {}).get('stored', 0.0),
+            'overallComputed': ck.get('overall', {}).get('computed', 0.0),
+            'completeLines': ck.get('complete', 0),
+            'totalLines': ck.get('of', len(ck_lines)),
+            'chapter': sm_raw.get('chapter'),
+            'balances': balances,
+            'totalMoney': total_money,
+            'ledgerBalance': (money_raw.get('ledger') or {}).get('balance'),
+        },
+        'checklist': {
+            'overall': ck.get('overall'),
+            'complete': ck.get('complete'),
+            'of': ck.get('of'),
+            'lines': ck_lines,
+        },
+        'challenges': ch_enriched,
+        'playerPosition': player_pos,
+        'mapSync': map_sync,
+        'sidemissions': {
+            'chapter': sm_raw.get('chapter'),
+            'count': sm_raw.get('count') or {},
+            'counter': sm_raw.get('counter'),
+            'of': sm_raw.get('of'),
+            'tasks': sm_raw.get('tasks') or [],
+        },
+        'tasks': {
+            'doneCount': len(tasks_raw.get('done') or []),
+            'missingCount': len(tasks_raw.get('knownMissing') or []),
+            'done': [t for t in (tasks_raw.get('done') or []) if t.get('title')],
+            'knownMissing': tasks_raw.get('knownMissing') or [],
+            'sideMissions': tasks_raw.get('sideMissions') or [],
+        },
+        'missedEvents': (parts.get('missedEvents') or {}).get('events') or [],
+        'robberies': {
+            'lines': rob_lines_out,
+            'types': (parts.get('robberies') or {}).get('types') or [],
+            'locationsHit': (parts.get('robberies') or {}).get('locationsHit'),
+        },
+        'gangs': {
+            'checklist': gangs_raw.get('checklist'),
+            'allGangs': gang_summary,
+            'gangs': gangs_raw.get('gangs') or [],
+            'locations': gang_locs,
+        },
+        'fencing': {
+            'lines': fence_lines_out,
+        },
+        'stunts': {
+            'uniqueTotal': stunts_raw.get('uniqueTotal', 0),
+            'for100': stunts_raw.get('for100', 300),
+            'pct': stunts_raw.get('pct', 0),
+            'groups': stunt_groups,
+        },
+        'activities': {
+            'meditation': (parts.get('activities') or {}).get('meditation'),
+            'gyms': (parts.get('gyms') or {}).get('gyms') or [],
+            'hoops': {
+                'found': hoops_raw.get('found', 0),
+                'scored': hoops_raw.get('scored', 0),
+                'total': hoops_raw.get('total', 100),
+                'countyTotals': hoops_raw.get('countyTotals') or {},
+                'byCounty': hoops_by_county,
+                'hoops': hoops_raw.get('hoops') or [],
+            },
+            'lines': act2_lines,
+        },
+        'collectibles': col_cats,
+        'compendium': comp_groups,
+        'vehiclesCompendium': {
+            'checklist': (parts.get('vehicles') or {}).get('checklist'),
+            'studiedVehicles': (parts.get('vehicles') or {}).get('studiedVehicles'),
+            'needed': (parts.get('vehicles') or {}).get('needed'),
+        },
+        'trophies': {
+            'summary': tr_summary,
+            'awards': tr_awards,
+            'trophies': trophies_out,
+        },
+        'player': {
+            'characters': characters,
+            'relationship': pl_raw.get('relationship'),
+        },
+        'garage': _summarize_garage(parts.get('garage')),
+        'guns': _summarize_guns(parts.get('guns')),
+        'errors': errors,
+    }
+
+    record_snapshot(report)
+    REPORT_CACHE[cache_key] = report
+    return report
+
+
+def _summarize_garage(g_raw):
+    if not isinstance(g_raw, dict):
+        return {'propertiesOwned': 0, 'garages': [], 'vehicles': []}
+    props_owned = (g_raw.get('propertiesOwned') or {}).get('value') or 0
+    garages_seen = {}
+    for sp in g_raw.get('spots') or []:
+        lbl = sp.get('label')
+        if not lbl:
+            continue
+        entry = garages_seen.setdefault(lbl, {'label': lbl, 'spots': 0, 'free': 0})
+        entry['spots'] += 1
+        if sp.get('free'):
+            entry['free'] += 1
+    vehicles = []
+    for v in g_raw.get('vehicles') or []:
+        vehicles.append({
+            'label': v.get('label') or v.get('model') or 'Véhicule',
+            'owner': v.get('owner'),
+            'where': v.get('where'),
+            'storage': v.get('storage'),
+            'plate': v.get('plate'),
+            'modded': bool(v.get('modded')),
+            'tracked': bool(v.get('tracked')),
+        })
+    return {
+        'propertiesOwned': props_owned,
+        'garages': sorted(garages_seen.values(), key=lambda x: x['label'].lower()),
+        'vehicles': vehicles,
+    }
+
+
+def _summarize_guns(gn_raw):
+    if not isinstance(gn_raw, dict):
+        return {'characters': []}
+    chars = []
+    for ch in gn_raw.get('characters') or []:
+        owned = [{
+            'label': w.get('label') or w.get('name'),
+            'kind': w.get('kind') or 'Arme',
+            'arrives': w.get('arrives'),
+        } for w in (ch.get('owned') or [])]
+        legendary = [{
+            'label': w.get('label') or w.get('name'),
+            'kind': w.get('kind') or 'Légendaire',
+        } for w in (ch.get('legendaryOwned') or [])]
+        chars.append({
+            'key': ch.get('key'),
+            'name': ch.get('name'),
+            'owned': owned,
+            'legendary': legendary,
+            'leftCount': len(ch.get('left') or []),
+        })
+    return {'characters': chars}
+
+
+def _load_history_raw():
+    if not HISTORY_FILE.is_file():
+        return []
+    try:
+        data = json.loads(HISTORY_FILE.read_text(encoding='utf-8'))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def record_snapshot(report):
+    """Enregistre un instantané léger dans history.json (uniquement si la progression a évolué)."""
+    try:
+        meta = report.get('meta') or {}
+        overall = round(float(meta.get('overallStored') or 0.0), 4)
+        ck_lines = (report.get('checklist') or {}).get('lines') or []
+        line_vals = {}
+        for ln in ck_lines:
+            line_vals[ln['key']] = {
+                'labelFr': ln.get('labelFr') or ln.get('label'),
+                'value': ln.get('value'),
+                'of': ln.get('of'),
+                'percent': round(float(ln.get('percent') or 0.0), 2),
+                'done': bool(ln.get('done')),
+            }
+        snap = {
+            'recordedAt': datetime.now().strftime('%d/%m/%Y %H:%M'),
+            'session': meta.get('session') or '',
+            'slot': meta.get('slot') or '',
+            'subtitle': meta.get('subtitle') or '',
+            'overall': overall,
+            'completeLines': meta.get('completeLines', 0),
+            'totalLines': meta.get('totalLines', 35),
+            'challengesDone': (report.get('challenges') or {}).get('done', 0),
+            'stuntsTotal': (report.get('stunts') or {}).get('uniqueTotal', 0),
+            'gangsCleared': ((report.get('gangs') or {}).get('checklist') or {}).get('value', 0),
+            'totalMoney': meta.get('totalMoney', 0),
+            'lines': line_vals,
+        }
+        hist = _load_history_raw()
+        if hist:
+            last = hist[-1]
+            same_sig = (
+                last.get('session') == snap['session']
+                and last.get('slot') == snap['slot']
+                and last.get('overall') == snap['overall']
+                and last.get('challengesDone') == snap['challengesDone']
+                and last.get('stuntsTotal') == snap['stuntsTotal']
+                and last.get('totalMoney') == snap['totalMoney']
+            )
+            if same_sig:
+                return
+        hist.append(snap)
+        hist = hist[-50:]  # keep last 50 snapshots
+        HISTORY_FILE.write_text(json.dumps(hist, ensure_ascii=False, indent=2), encoding='utf-8')
+    except Exception:
+        pass
+
+
+def get_history_payload():
+    hist = _load_history_raw()
+    diff = None
+    if len(hist) >= 2:
+        prev, cur = hist[-2], hist[-1]
+        changed = []
+        p_lines = prev.get('lines') or {}
+        c_lines = cur.get('lines') or {}
+        for k, cv in c_lines.items():
+            pv = p_lines.get(k) or {}
+            if cv.get('value') != pv.get('value') or cv.get('percent') != pv.get('percent'):
+                dv = None
+                if isinstance(cv.get('value'), (int, float)) and isinstance(pv.get('value'), (int, float)):
+                    dv = round(cv['value'] - pv['value'], 2)
+                changed.append({
+                    'key': k,
+                    'labelFr': cv.get('labelFr', k),
+                    'fromValue': pv.get('value'),
+                    'toValue': cv.get('value'),
+                    'deltaValue': dv,
+                    'fromPct': pv.get('percent', 0),
+                    'toPct': cv.get('percent', 0),
+                })
+        diff = {
+            'fromAt': prev.get('recordedAt'),
+            'toAt': cur.get('recordedAt'),
+            'deltaOverall': round((cur.get('overall', 0) - prev.get('overall', 0)), 2),
+            'deltaChallenges': (cur.get('challengesDone', 0) - prev.get('challengesDone', 0)),
+            'deltaStunts': (cur.get('stuntsTotal', 0) - prev.get('stuntsTotal', 0)),
+            'deltaGangs': (cur.get('gangsCleared', 0) - prev.get('gangsCleared', 0)),
+            'deltaMoney': (cur.get('totalMoney', 0) - prev.get('totalMoney', 0)),
+            'changedLines': changed,
+        }
+    return {'snapshots': hist, 'diff': diff}
+
+
+def compare_reports(rep_a: dict, rep_b: dict) -> dict:
+    """Compare two reports: A (older) -> B (newer) and return detailed delta."""
+    ma = rep_a.get('meta') or {}
+    mb = rep_b.get('meta') or {}
+    ov_a = float(ma.get('overallStored') or 0)
+    ov_b = float(mb.get('overallStored') or 0)
+    mon_a = float(ma.get('totalMoney') or 0)
+    mon_b = float(mb.get('totalMoney') or 0)
+
+    lines_a = {l['key']: l for l in ((rep_a.get('checklist') or {}).get('lines') or [])}
+    lines_b = {l['key']: l for l in ((rep_b.get('checklist') or {}).get('lines') or [])}
+    changed_lines = []
+    for k, lb in lines_b.items():
+        la = lines_a.get(k) or {}
+        if lb.get('value') != la.get('value') or lb.get('done') != la.get('done'):
+            dv = None
+            if isinstance(lb.get('value'), (int, float)) and isinstance(la.get('value'), (int, float)):
+                dv = round(lb['value'] - la['value'], 2)
+            changed_lines.append({
+                'key': k,
+                'labelFr': lb.get('labelFr', k),
+                'fromValue': la.get('value'),
+                'toValue': lb.get('value'),
+                'of': lb.get('of'),
+                'deltaValue': dv,
+                'newlyDone': bool(lb.get('done') and not la.get('done')),
+            })
+
+    def _flat_ch(rep):
+        out = {}
+        for cat in ((rep.get('challenges') or {}).get('categories') or []):
+            for c in (cat.get('challenges') or []):
+                k = f"{cat.get('label','')}:{c.get('n', c.get('title',''))}"
+                out[k] = c
+        return out
+
+    ch_a = _flat_ch(rep_a)
+    ch_b = _flat_ch(rep_b)
+    new_challenges = [c.get('titleFr') or c.get('title') or k for k, c in ch_b.items() if c.get('done') and not (ch_a.get(k) or {}).get('done')]
+
+    tr_a = {t['id']: t for t in ((rep_a.get('trophies') or {}).get('trophies') or [])}
+    tr_b = {t['id']: t for t in ((rep_b.get('trophies') or {}).get('trophies') or [])}
+    new_trophies = [t.get('name', k) for k, t in tr_b.items() if t.get('state') == 'done' and (tr_a.get(k) or {}).get('state') != 'done']
+
+    sm_a = {m.get('id', m.get('title')): m for m in ((rep_a.get('sidemissions') or {}).get('tasks') or [])}
+    sm_b = {m.get('id', m.get('title')): m for m in ((rep_b.get('sidemissions') or {}).get('tasks') or [])}
+    new_side = [m.get('title', k) for k, m in sm_b.items() if m.get('state') == 'done' and (sm_a.get(k) or {}).get('state') != 'done']
+
+    return {
+        'fromMeta': ma,
+        'toMeta': mb,
+        'fromOverall': round(ov_a, 2),
+        'toOverall': round(ov_b, 2),
+        'deltaOverall': round(ov_b - ov_a, 2),
+        'deltaMoney': int(mon_b - mon_a),
+        'changedLines': changed_lines,
+        'newChallenges': new_challenges,
+        'newTrophies': new_trophies,
+        'newSideMissions': new_side,
+    }
+
+
+def _ensure_firewall_script() -> Path:
+    ps1_path = LEONIDA_HOME / 'setup-pare-feu.ps1'
+    if ps1_path.is_file():
+        return ps1_path
+    py_exe = str(SAVE_GARAGE_APP / 'python' / 'python.exe')
+    ps1 = (
+        "$ErrorActionPreference = 'Stop'\r\n"
+        f"$program = '{py_exe.replace(chr(39), chr(39)*2)}'\r\n"
+        "$virt = @('zerotier','hamachi','vethernet','nord','openvpn','wireguard','tailscale','vmware','virtualbox','bluetooth')\r\n"
+        "Get-NetConnectionProfile | Where-Object { $a = $_.InterfaceAlias.ToLower(); -not ($virt | Where-Object { $a -like \"*$_*\" }) } | ForEach-Object {\r\n"
+        "  if ($_.NetworkCategory -ne 'Private') { Set-NetConnectionProfile -InterfaceIndex $_.InterfaceIndex -NetworkCategory Private }\r\n"
+        "}\r\n"
+        "Remove-NetFirewallRule -DisplayName 'LeonidaTracker PS5 TCP 1004-1005' -ErrorAction SilentlyContinue\r\n"
+        "Remove-NetFirewallRule -DisplayName 'LeonidaTracker PS5 UDP 1006' -ErrorAction SilentlyContinue\r\n"
+        "New-NetFirewallRule -DisplayName 'LeonidaTracker PS5 TCP 1004-1005' -Direction Inbound -Action Allow -Program $program -Profile Private -Protocol TCP -LocalPort 1004-1005 | Out-Null\r\n"
+        "New-NetFirewallRule -DisplayName 'LeonidaTracker PS5 UDP 1006' -Direction Inbound -Action Allow -Program $program -Profile Private -Protocol UDP -LocalPort 1006 | Out-Null\r\n"
+    )
+    ps1_path.write_text(ps1, encoding='utf-8')
+    return ps1_path
+
+
+def _import_decrypted_save(filename: str, raw_bytes: bytes):
+    if len(raw_bytes) < 1024 or len(raw_bytes) > 25 * 1024 * 1024:
+        raise ValueError('Taille de fichier invalide (attendu : fichier memory.dat ou SARC déchiffré).')
+    # Verify it is a real decrypted GTA VI save before writing anything
+    try:
+        ck = checklist.read(raw_bytes, items=False)
+        overall = round(float(ck['overall']['stored']), 2)
+    except Exception as e:
+        raise ValueError(f'Ce fichier ne semble pas être une sauvegarde GTA VI déchiffrée valide ({e}).')
+
+    safe_name = ''.join(c for c in (filename or 'memory.dat') if c.isalnum() or c in ('-', '_', '.')).strip('.')
+    if not safe_name or not (safe_name.lower() == 'memory.dat' or safe_name.upper().startswith('SARC')):
+        safe_name = 'memory.dat'
+    ts = datetime.now().strftime('%Y%m%d-%H%M%S')
+    slot_dir = SAVEGARAGE_DATA_DIR / 'consoles' / 'imported' / 'sessions' / ts / 'dec' / f'IMPORT_{ts}'
+    slot_dir.mkdir(parents=True, exist_ok=True)
+    dest = slot_dir / safe_name
+    dest.write_bytes(raw_bytes)
+    REPORT_CACHE.clear()
+    return {'ok': True, 'overall': overall, 'slot': f'IMPORT_{ts}', 'file': safe_name}
+
+
+class TrackerHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def _accepts_gzip(self):
+        return 'gzip' in (self.headers.get('Accept-Encoding') or '').lower()
+
+    def _send_json(self, code, payload):
+        body = json.dumps(payload, ensure_ascii=False, default=str).encode('utf-8')
+        use_gz = len(body) > 2048 and self._accepts_gzip()
+        if use_gz:
+            body = gzip.compress(body, compresslevel=5)
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        if use_gz:
+            self.send_header('Content-Encoding', 'gzip')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_file(self, path: Path, content_type: str, cache_max_age: int = 0, allow_gzip: bool = False):
+        body = path.read_bytes()
+        use_gz = allow_gzip and len(body) > 2048 and self._accepts_gzip()
+        if use_gz:
+            body = gzip.compress(body, compresslevel=5)
+        self.send_response(200)
+        self.send_header('Content-Type', content_type)
+        if use_gz:
+            self.send_header('Content-Encoding', 'gzip')
+        self.send_header('Cache-Control', f'public, max-age={cache_max_age}' if cache_max_age > 0 else 'no-store')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path in ('/', '/index.html'):
+            self._send_file(TRACKER_DIR / 'index.html', 'text/html; charset=utf-8', allow_gzip=True)
+            return
+        if parsed.path == '/map.js':
+            self._send_file(TRACKER_DIR / 'map.js', 'application/javascript; charset=utf-8', allow_gzip=True)
+            return
+        if parsed.path == '/ps5sync.js':
+            self._send_file(TRACKER_DIR / 'ps5sync.js', 'application/javascript; charset=utf-8', allow_gzip=True)
+            return
+        if parsed.path == '/tools.js':
+            self._send_file(TRACKER_DIR / 'tools.js', 'application/javascript; charset=utf-8', allow_gzip=True)
+            return
+        if parsed.path == '/coach.js':
+            self._send_file(TRACKER_DIR / 'coach.js', 'application/javascript; charset=utf-8', allow_gzip=True)
+            return
+        if parsed.path == '/settings.js':
+            self._send_file(TRACKER_DIR / 'settings.js', 'application/javascript; charset=utf-8', allow_gzip=True)
+            return
+        if parsed.path == '/i18n.js':
+            self._send_file(TRACKER_DIR / 'i18n.js', 'application/javascript; charset=utf-8', allow_gzip=True)
+            return
+        if parsed.path == '/wizard.js':
+            self._send_file(TRACKER_DIR / 'wizard.js', 'application/javascript; charset=utf-8', allow_gzip=True)
+            return
+        if parsed.path == '/map/land.webp':
+            self._send_file(MAP_DIR / 'land.webp', 'image/webp', cache_max_age=86400)
+            return
+        if parsed.path == '/map/gamemap.bin.gz':
+            self._send_file(MAP_DIR / 'gamemap.bin.gz', 'application/octet-stream', cache_max_age=86400)
+            return
+        if parsed.path == '/map/world.bin.gz':
+            self._send_file(MAP_DIR / 'world.bin.gz', 'application/octet-stream', cache_max_age=86400)
+            return
+        if parsed.path == '/map/leonida.json':
+            self._send_file(MAP_DIR / 'leonida.json', 'application/json; charset=utf-8', cache_max_age=86400, allow_gzip=True)
+            return
+        if parsed.path == '/map/places.json':
+            self._send_file(MAP_DIR / 'places.json', 'application/json; charset=utf-8', cache_max_age=86400, allow_gzip=True)
+            return
+        if parsed.path == '/api/map-meta':
+            self._send_json(200, {
+                'groupsFr': guides.MAP_GROUP_FR,
+                'catsFr': guides.MAP_CAT_FR,
+            })
+            return
+        if parsed.path == '/api/saves':
+            saves = discover_saves()
+            # Never expose full local paths or sensitive IDs in public list unnecessarily
+            safe = [{k: v for k, v in s.items() if k != 'id'} for s in saves]
+            self._send_json(200, {'saves': safe})
+            return
+        if parsed.path == '/api/history':
+            self._send_json(200, get_history_payload())
+            return
+        if parsed.path == '/api/ps5/status':
+            qs = urllib.parse.parse_qs(parsed.query)
+            force_fw = (qs.get('refreshFw') or ['0'])[0] == '1'
+            code, data = ps5_bridge.get_status(force_fw=force_fw)
+            self._send_json(code, data)
+            return
+        if parsed.path == '/api/system/info':
+            ver_file = LEONIDA_HOME / 'runtime' / 'version.txt'
+            ver = ver_file.read_text(encoding='utf-8').strip() if ver_file.is_file() else 'dev'
+            self._send_json(200, {
+                'homeDir': str(LEONIDA_HOME),
+                'dataDir': str(SAVEGARAGE_DATA_DIR),
+                'version': ver,
+                'port': PORT,
+            })
+            return
+        if parsed.path == '/api/coach/status':
+            qs = urllib.parse.parse_qs(parsed.query)
+            o_url = (qs.get('ollamaUrl') or ['http://127.0.0.1:11434'])[0]
+            l_url = (qs.get('lmstudioUrl') or ['http://127.0.0.1:1234'])[0]
+            self._send_json(200, coach_engine.detect_local_llms(o_url, l_url))
+            return
+        if parsed.path == '/api/compare':
+            qs = urllib.parse.parse_qs(parsed.query)
+            saves = discover_saves()
+            if len(saves) < 2:
+                self._send_json(400, {'error': 'Il faut au moins 2 sauvegardes déchiffrées pour comparer.'})
+                return
+            try:
+                ia = int((qs.get('a') or ['1'])[0])
+                ib = int((qs.get('b') or ['0'])[0])
+                ia = max(0, min(len(saves) - 1, ia))
+                ib = max(0, min(len(saves) - 1, ib))
+                ra = build_report(Path(saves[ia]['id']), saves[ia])
+                rb = build_report(Path(saves[ib]['id']), saves[ib])
+                self._send_json(200, compare_reports(ra, rb))
+            except Exception as e:
+                self._send_json(500, {'error': str(e)})
+            return
+        if parsed.path == '/api/report':
+            qs = urllib.parse.parse_qs(parsed.query)
+            idx = int((qs.get('index') or ['0'])[0])
+            saves = discover_saves()
+            if not saves:
+                self._send_json(404, {'error': 'Aucune sauvegarde GTA 6 déchiffrée trouvée. Va dans l’onglet « 📡 Synchro PS5 » pour récupérer ta sauvegarde depuis ta PS5.'})
+                return
+            if idx < 0 or idx >= len(saves):
+                idx = 0
+            chosen = saves[idx]
+            try:
+                report = build_report(Path(chosen['id']), chosen)
+                self._send_json(200, report)
+            except Exception as e:
+                self._send_json(500, {'error': str(e)})
+            return
+        self.send_error(404)
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        try:
+            length = int(self.headers.get('Content-Length') or '0')
+            if length > 35 * 1024 * 1024:
+                self._send_json(413, {'error': 'payload_too_large'})
+                return
+            raw = self.rfile.read(length) if length > 0 else b'{}'
+            body = json.loads(raw.decode('utf-8') or '{}')
+        except Exception:
+            self._send_json(400, {'error': 'bad_request'})
+            return
+
+        if parsed.path.startswith('/api/ps5/'):
+            action = parsed.path[len('/api/ps5/'):]
+            code, data = ps5_bridge.forward_post(action, body)
+            self._send_json(code, data)
+            return
+
+        if parsed.path == '/api/coach/ask':
+            question = str(body.get('question') or '').strip()
+            if not question:
+                self._send_json(400, {'error': 'Question vide.'})
+                return
+            report = None
+            saves = discover_saves()
+            if saves:
+                try:
+                    idx = int(body.get('saveIndex') or 0)
+                    idx = max(0, min(len(saves) - 1, idx))
+                    report = build_report(Path(saves[idx]['id']), saves[idx])
+                except Exception:
+                    report = None
+            res = coach_engine.answer_coach(question, report, body)
+            self._send_json(200, res)
+            return
+
+        if parsed.path == '/api/saves/import':
+            try:
+                b64 = body.get('dataBase64') or ''
+                fname = body.get('filename') or 'memory.dat'
+                raw_bytes = base64.b64decode(b64)
+                res = _import_decrypted_save(fname, raw_bytes)
+                self._send_json(200, res)
+            except Exception as e:
+                self._send_json(400, {'error': str(e)})
+            return
+
+        if parsed.path == '/api/system/open-folder':
+            try:
+                os.startfile(str(LEONIDA_HOME))
+                self._send_json(200, {'ok': True, 'path': str(LEONIDA_HOME)})
+            except Exception as e:
+                self._send_json(500, {'error': str(e)})
+            return
+
+        if parsed.path == '/api/system/open-url':
+            url = str(body.get('url') or '').strip()
+            u = urllib.parse.urlparse(url)
+            host = (u.hostname or '').lower()
+            allowed_host = host == 'garlicsaves.com' or host.endswith('.garlicsaves.com')
+            if u.scheme != 'https' or not allowed_host:
+                self._send_json(400, {'error': 'URL non autorisée.'})
+                return
+            try:
+                webbrowser.open(url)
+                self._send_json(200, {'ok': True})
+            except Exception as e:
+                self._send_json(500, {'error': str(e)})
+            return
+
+        if parsed.path == '/api/system/firewall-fix':
+            try:
+                ps1 = _ensure_firewall_script()
+                ps_cmd = (
+                    f"Start-Process -FilePath 'powershell.exe' -Verb RunAs "
+                    f"-ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','{str(ps1).replace(chr(39), chr(39)*2)}')"
+                )
+                subprocess.Popen(['powershell.exe', '-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps_cmd])
+                self._send_json(200, {'ok': True, 'message': 'Demande Administrateur Windows ouverte pour configurer le pare-feu PS5.'})
+            except Exception as e:
+                self._send_json(500, {'error': str(e)})
+            return
+
+        if parsed.path == '/api/system/clear-cache':
+            REPORT_CACHE.clear()
+            self._send_json(200, {'ok': True})
+            return
+
+        self.send_error(404)
+
+
+def main():
+    open_browser = '--open' in sys.argv
+    # Warm up the read-only PS5 transfer engine in background so PS5 Sync tab is instant
+    threading.Thread(target=ps5_bridge.ensure_engine, daemon=True).start()
+    server = http.server.ThreadingHTTPServer((HOST, PORT), TrackerHandler)
+    url = f'http://{HOST}:{PORT}'
+    print(f'GTA 6 Tracker running (READ-ONLY): {url}', flush=True)
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == '__main__':
+    main()

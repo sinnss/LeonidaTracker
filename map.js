@@ -1,0 +1,1301 @@
+// Ultra-Sharp Vector Official Leonida Map (Read-Only)
+// Renders official game vector geometry (gamemap.bin.gz + world.bin.gz) at native HiDPI resolution.
+// Sharp at ANY zoom level, synced with PS5 save progress, fullscreen mode, place search & distance calc.
+// Derived from Save Garage's GPL-3.0 vector map format (Copyright 2026 NotHGM).
+
+window.LeonidaMap = (() => {
+  const CHECKED_KEY = 'gta6-tracker-map-checked-v1';
+  const THEME_KEY = 'gta6-tracker-map-theme-v1';
+
+  const GM_KIND = { depth: 1, land: 10, sand: 11, wild: 12, park: 13, building: 20 };
+  const ROAD_KINDS = ['motorway', 'main', 'street', 'minor', 'rail', 'track'];
+  const ROAD_ORDER = ['track', 'rail', 'minor', 'street', 'main', 'motorway'];
+  const PAD = 24;
+
+  const PAL_LIGHT = {
+    deep: '#246f8f',
+    depth: ['#287898', '#2e83a3', '#358faf', '#3d9bb9', '#46a7c3', '#51b4cd', '#60c2d7'],
+    land: '#d5d9de',
+    sand: '#e2decb',
+    wild: '#c6d4c2',
+    park: '#6eb389',
+    block: '#a3b5cb',
+    blockEdge: '#7f95b0',
+    border: 'rgba(15, 23, 42, 0.28)',
+    labelCounty: 'rgba(15, 23, 42, 0.58)',
+    labelCountyStroke: 'rgba(255, 255, 255, 0.78)',
+    labelTown: '#0f172a',
+    labelTownStroke: 'rgba(255, 255, 255, 0.94)',
+    labelArea: '#1e293b',
+    labelAreaStroke: 'rgba(255, 255, 255, 0.88)',
+  };
+
+  const PAL_DARK = {
+    deep: '#0a1424',
+    depth: ['#0c182b', '#0e1d33', '#11223b', '#142844', '#172e4d', '#1b3557', '#203e64'],
+    land: '#1e2432',
+    sand: '#2a2f3a',
+    wild: '#1c2b26',
+    park: '#203b2e',
+    block: '#2c3547',
+    blockEdge: '#3d4961',
+    border: 'rgba(148, 163, 184, 0.25)',
+    labelCounty: 'rgba(226, 232, 240, 0.45)',
+    labelCountyStroke: 'rgba(9, 11, 18, 0.85)',
+    labelTown: '#f8fafc',
+    labelTownStroke: 'rgba(9, 11, 18, 0.95)',
+    labelArea: '#bae6fd',
+    labelAreaStroke: 'rgba(9, 11, 18, 0.9)',
+    roads: {
+      track: { fill: '#3d4554' },
+      rail: { fill: '#576075' },
+      minor: { fill: '#343c4d', edge: null },
+      street: { fill: '#434d63', edge: '#151924' },
+      main: { fill: '#5a6682', edge: '#121621' },
+      motorway: { fill: '#b89448', edge: '#2a2315' },
+    },
+  };
+
+  const RS = {
+    track: { w: 3, px: 0.9, fill: '#e3ddc9', far: 5, dash: [6, 5] },
+    rail: { w: 2.5, px: 1.0, fill: '#8e96a3', far: 24, dash: [9, 5] },
+    minor: { w: 5, px: 1.0, fill: '#eef1f4', edge: '#b6bec8', far: 4.5 },
+    street: { w: 7, px: 1.25, fill: '#f6f7f9', edge: '#aeb7c2', far: 11 },
+    main: { w: 10, px: 1.6, fill: '#ffffff', edge: '#9aa5b2', far: 32 },
+    motorway: { w: 12.5, px: 2.3, fill: '#f3e49c', edge: '#b39f59', far: Infinity },
+  };
+
+  const M = {
+    loaded: false,
+    loading: false,
+    leonida: null,
+    world: null,
+    game: null,
+    places: null,
+    meta: { groupsFr: {}, catsFr: {} },
+    catsById: {},
+    searchIndex: [], // named places for instant map search
+    enabled: new Set(['operations', 'banks', 'stunt-jumps', 'hoops']),
+    checked: new Set(),
+    hideChecked: false,
+    showLabels: true,
+    fullscreen: false,
+    theme: localStorage.getItem(THEME_KEY) || 'light',
+    catSearch: '',
+    selectedPin: null,
+    hoveredPin: null,
+    playerPos: null,
+    mapSync: {},
+    route: [],         // optimized multi-stop route [{key, title, x, y, ...}]
+    routeDistM: 0,
+    customPin: null,   // right-click personal waypoint {x, y}
+    cx: -3400,
+    cy: 700,
+    mpp: 22,
+    initializedView: false,
+    canvas: null,
+    ctx: null,
+    dragging: false,
+    dragMoved: false,
+    dragStartX: 0,
+    dragStartY: 0,
+    startCx: 0,
+    startCy: 0,
+    visiblePins: [],
+    saveDoneActiveCount: 0,
+    rafPending: false,
+    keyBound: false,
+  };
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(CHECKED_KEY) || '[]');
+    if (Array.isArray(saved)) saved.forEach(id => M.checked.add(id));
+  } catch (_) {}
+
+  function saveChecked() {
+    try { localStorage.setItem(CHECKED_KEY, JSON.stringify([...M.checked])); } catch (_) {}
+  }
+
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  }
+
+  function normName(s) {
+    return String(s || '').toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ').trim();
+  }
+
+  function pinKey(catId, idx, pid) {
+    return `${catId}:${pid || idx}`;
+  }
+
+  function getSavePinInfo(catId, rawTitle) {
+    const table = M.mapSync?.[catId];
+    if (!table || !rawTitle) return null;
+    return table[normName(rawTitle)] || null;
+  }
+
+  function distFromPlayer(x, y) {
+    if (!M.playerPos || !Number.isFinite(M.playerPos.x)) return '';
+    const dx = x - M.playerPos.x;
+    const dy = y - M.playerPos.y;
+    const d = Math.hypot(dx, dy);
+    const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+    const dirs = ['à l’est', 'au nord-est', 'au nord', 'au nord-ouest', 'à l’ouest', 'au sud-ouest', 'au sud', 'au sud-est'];
+    const dir = dirs[Math.round(((angle + 360) % 360) / 45) % 8];
+    const distStr = d >= 1000 ? `${(d / 1000).toFixed(2).replace('.', ',')} km` : `${Math.round(d)} m`;
+    const who = M.playerPos.character ? M.playerPos.character.charAt(0).toUpperCase() + M.playerPos.character.slice(1) : 'toi';
+    return `À ${distStr} ${dir} de ${who}`;
+  }
+
+  async function gunzip(buf) {
+    const b = new Uint8Array(buf);
+    if (b[0] !== 0x1f || b[1] !== 0x8b) return buf;
+    return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  }
+
+  function magic(buf, m) {
+    return String.fromCharCode(...new Uint8Array(buf, 0, 4)) === m;
+  }
+
+  function parseWorld(buf) {
+    if (!magic(buf, 'SGWD')) throw new Error('world: not SGWD');
+    const dv = new DataView(buf);
+    if (dv.getUint16(4, true) !== 2) throw new Error('world: not version 2');
+    let o = 6;
+    const tw = dv.getUint16(o, true), th = dv.getUint16(o + 2, true);
+    o += 16 + 2 * tw * th;
+    const lines = dims => {
+      const ox = dv.getInt32(o, true), oy = dv.getInt32(o + 4, true), n = dv.getUint32(o + 8, true);
+      o += 12;
+      const counts = [];
+      for (let k = 0; k < n; k++) counts.push(dv.getUint16(o + 2 * k, true));
+      o += 2 * n;
+      const out = [];
+      for (const m of counts) {
+        let x = ox, y = oy;
+        const pts = new Float64Array(dims * m);
+        for (let k = 0; k < m; k++) {
+          x += dv.getInt16(o, true); y += dv.getInt16(o + 2, true); o += 4;
+          pts[dims * k] = x; pts[dims * k + 1] = y;
+          if (dims === 3) { pts[dims * k + 2] = dv.getInt16(o, true) / 10; o += 2; }
+        }
+        out.push(pts);
+      }
+      return out;
+    };
+    const coast = lines(2);
+    const roads = {};
+    const nl = dv.getUint8(o); o += 1;
+    for (let k = 0; k < nl; k++) {
+      const kind = dv.getUint8(o); o += 1;
+      roads[ROAD_KINDS[kind] || ('k' + kind)] = lines(3);
+    }
+    const borders = lines(2);
+    return { coast, roads, borders };
+  }
+
+  function parseGameMap(buf) {
+    if (!magic(buf, 'SGGM')) throw new Error('game map: not SGGM');
+    const dv = new DataView(buf);
+    if (dv.getUint16(4, true) !== 1) throw new Error('game map: not version 1');
+    const xMin = dv.getInt32(6, true), yMax = dv.getInt32(10, true), cm = dv.getUint16(14, true), nl = dv.getUint8(16);
+    let o = 17;
+    const layers = [];
+    for (let l = 0; l < nl; l++) {
+      const kind = dv.getUint8(o), nch = dv.getUint32(o + 1, true);
+      o += 5;
+      const chunks = [];
+      for (let c = 0; c < nch; c++) {
+        const cr = dv.getUint16(o, true), cc = dv.getUint16(o + 2, true), ns = dv.getUint32(o + 4, true);
+        o += 8;
+        const per = [];
+        for (let k = 0; k < ns; k++) per.push(dv.getUint16(o + 2 * k, true));
+        o += 2 * ns;
+        const nr = per.reduce((a, b) => a + b, 0);
+        const counts = [];
+        for (let k = 0; k < nr; k++) counts.push(dv.getUint16(o + 2 * k, true));
+        o += 2 * nr;
+        let x = xMin + cc * cm, y = yMax - cr * cm, ri = 0;
+        const box = [Infinity, Infinity, -Infinity, -Infinity], shapes = [];
+        for (const n of per) {
+          const rings = [];
+          for (let k = 0; k < n; k++, ri++) {
+            const m = counts[ri], p = new Float32Array(2 * m);
+            for (let j = 0; j < m; j++) {
+              x += dv.getInt16(o, true); y += dv.getInt16(o + 2, true); o += 4;
+              p[2 * j] = x; p[2 * j + 1] = y;
+              if (x < box[0]) box[0] = x; if (x > box[2]) box[2] = x;
+              if (y < box[1]) box[1] = y; if (y > box[3]) box[3] = y;
+            }
+            rings.push(p);
+          }
+          shapes.push(rings);
+        }
+        chunks.push({ cr, cc, box, shapes, path: null });
+      }
+      layers.push({ kind, chunks });
+    }
+    return { xMin, yMax, chunkM: cm, layers };
+  }
+
+  function grow(b, x, y) {
+    if (x < b[0]) b[0] = x; if (x > b[2]) b[2] = x;
+    if (y < b[1]) b[1] = y; if (y > b[3]) b[3] = y;
+  }
+  const hits = (b, q, m = 0) => b[0] - m <= q[2] && b[2] + m >= q[0] && b[1] - m <= q[3] && b[3] + m >= q[1];
+
+  function prepareRoads(G, world) {
+    const cm = G.chunkM;
+    const key = (x, y) => Math.floor((G.yMax - y) / cm) * 4096 + Math.floor((x - G.xMin) / cm);
+    G.roads = {};
+    for (const kind of ROAD_ORDER) {
+      const sq = new Map();
+      for (const L of (world.roads[kind] || [])) {
+        const m = L.length / 3;
+        let cur = null, curKey = -1;
+        for (let k = 1; k < m; k++) {
+          const ax = L[3 * k - 3], ay = L[3 * k - 2], bx = L[3 * k], by = L[3 * k + 1];
+          const kk = key((ax + bx) / 2, (ay + by) / 2);
+          if (kk !== curKey) {
+            let s = sq.get(kk);
+            if (!s) sq.set(kk, s = { pts: [], box: [Infinity, Infinity, -Infinity, -Infinity], path: null });
+            cur = s; curKey = kk;
+            s.pts.push(NaN, NaN, ax, ay);
+            grow(s.box, ax, ay);
+          }
+          cur.pts.push(bx, by);
+          grow(cur.box, bx, by);
+        }
+      }
+      G.roads[kind] = [...sq.values()];
+    }
+    const bp = new Path2D();
+    for (const line of (world.borders || [])) {
+      if (line.length < 4) continue;
+      bp.moveTo(line[0], line[1]);
+      for (let j = 2; j < line.length; j += 2) bp.lineTo(line[j], line[j + 1]);
+    }
+    G.bordersPath = bp;
+  }
+
+  function areaPath(c) {
+    if (c.path) return c.path;
+    const p = new Path2D();
+    for (const s of c.shapes) for (const r of s) {
+      p.moveTo(r[0], r[1]);
+      for (let j = 2; j < r.length; j += 2) p.lineTo(r[j], r[j + 1]);
+      p.closePath();
+    }
+    return (c.path = p);
+  }
+
+  function roadPath(s) {
+    if (s.path) return s.path;
+    const p = new Path2D(), a = s.pts;
+    for (let j = 0; j < a.length; j += 2) {
+      if (Number.isNaN(a[j])) { p.moveTo(a[j + 2], a[j + 3]); j += 2; }
+      else p.lineTo(a[j], a[j + 1]);
+    }
+    return (s.path = p);
+  }
+
+  function buildSearchIndex() {
+    M.searchIndex = [];
+    const ptsMap = M.places?.pts || {};
+    for (const [catId, data] of Object.entries(ptsMap)) {
+      const cat = M.catsById[catId];
+      if (!cat || cat.group === 'spawns' || !data?.t) continue;
+      const coords = data.p || [];
+      const ids = data.id || [];
+      const catName = M.meta.catsFr[catId] || cat.name || catId;
+      for (const [idxStr, title] of Object.entries(data.t)) {
+        const i = Number(idxStr);
+        if (!title || i * 3 + 2 >= coords.length) continue;
+        M.searchIndex.push({
+          catId,
+          catName,
+          color: cat.color || '#38e8ff',
+          key: pinKey(catId, i, ids[i]),
+          title,
+          titleLow: title.toLowerCase(),
+          x: coords[i * 3],
+          y: coords[i * 3 + 1],
+          z: coords[i * 3 + 2],
+        });
+      }
+    }
+  }
+
+  async function ensureLoaded() {
+    if (M.loaded) return;
+    if (M.loading) {
+      while (M.loading) await new Promise(r => setTimeout(r, 40));
+      return;
+    }
+    M.loading = true;
+    try {
+      const [leoRes, placesRes, metaRes, gmRes, wdRes] = await Promise.all([
+        fetch('/map/leonida.json'),
+        fetch('/map/places.json'),
+        fetch('/api/map-meta'),
+        fetch('/map/gamemap.bin.gz'),
+        fetch('/map/world.bin.gz'),
+      ]);
+      M.leonida = await leoRes.json();
+      M.places = await placesRes.json();
+      M.meta = await metaRes.json();
+      M.catsById = {};
+      for (const c of (M.places.cats || [])) M.catsById[c.id] = c;
+      buildSearchIndex();
+
+      const [gmBuf, wdBuf] = await Promise.all([
+        gmRes.arrayBuffer().then(gunzip),
+        wdRes.arrayBuffer().then(gunzip),
+      ]);
+      M.world = parseWorld(wdBuf);
+      M.game = parseGameMap(gmBuf);
+      prepareRoads(M.game, M.world);
+      M.loaded = true;
+    } finally {
+      M.loading = false;
+    }
+  }
+
+  function worldToScreen(x, y) {
+    const w = M.canvas?.clientWidth || 800;
+    const h = M.canvas?.clientHeight || 640;
+    return [w / 2 + (x - M.cx) / M.mpp, h / 2 - (y - M.cy) / M.mpp];
+  }
+
+  function screenToWorld(sx, sy) {
+    const w = M.canvas?.clientWidth || 800;
+    const h = M.canvas?.clientHeight || 640;
+    return [M.cx + (sx - w / 2) * M.mpp, M.cy - (sy - h / 2) * M.mpp];
+  }
+
+  function fitView() {
+    if (!M.canvas || !M.leonida) return;
+    const w = M.canvas.clientWidth || 800;
+    const h = M.canvas.clientHeight || 640;
+    const g = M.leonida.ground;
+    const spanX = g.xMax - g.xMin;
+    const spanY = g.yMax - g.yMin;
+    M.cx = (g.xMin + g.xMax) / 2;
+    M.cy = (g.yMin + g.yMax) / 2;
+    M.mpp = Math.max(spanX / w, spanY / h) * 1.04;
+    M.initializedView = true;
+    scheduleDraw();
+  }
+
+  function centerOn(x, y, targetMpp = 1.6) {
+    M.cx = x;
+    M.cy = y;
+    M.mpp = Math.min(M.mpp, targetMpp);
+    scheduleDraw();
+  }
+
+  function zoomBy(factor, mx, my) {
+    if (!M.canvas) return;
+    const w = M.canvas.clientWidth || 800;
+    const h = M.canvas.clientHeight || 640;
+    const px = mx != null ? mx : w / 2;
+    const py = my != null ? my : h / 2;
+    const [wx, wy] = screenToWorld(px, py);
+    M.mpp = Math.min(38, Math.max(0.28, M.mpp / factor));
+    M.cx = wx - (px - w / 2) * M.mpp;
+    M.cy = wy + (py - h / 2) * M.mpp;
+    scheduleDraw();
+  }
+
+  function scheduleDraw() {
+    if (M.rafPending) return;
+    M.rafPending = true;
+    requestAnimationFrame(() => {
+      M.rafPending = false;
+      draw();
+    });
+  }
+
+  function updateHideLabel() {
+    const hideLbl = document.querySelector('#map-hide-checked + span');
+    if (hideLbl) {
+      hideLbl.textContent = `Masquer déjà faits (${M.saveDoneActiveCount} save + ${M.checked.size} cochés)`;
+    }
+  }
+
+  function categoryStats(catId) {
+    const data = M.places?.pts?.[catId];
+    if (!data?.p) return { total: 0, done: 0, synced: false };
+    const total = Math.floor(data.p.length / 3);
+    const hasSync = Boolean(M.mapSync?.[catId]);
+    let done = 0;
+    const ids = data.id || [];
+    const titles = data.t || {};
+    for (let i = 0; i < total; i++) {
+      const k = pinKey(catId, i, ids[i]);
+      const si = hasSync ? getSavePinInfo(catId, titles[String(i)] || '') : null;
+      if (M.checked.has(k) || si?.status === 'done') done++;
+    }
+    return { total, done, synced: hasSync };
+  }
+
+  function draw() {
+    if (!M.canvas || !M.ctx || !M.loaded || !M.game) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const w = M.canvas.clientWidth || 800;
+    const h = M.canvas.clientHeight || 640;
+    const cw = Math.round(w * dpr);
+    const ch = Math.round(h * dpr);
+    if (M.canvas.width !== cw || M.canvas.height !== ch) {
+      M.canvas.width = cw;
+      M.canvas.height = ch;
+    }
+
+    const ctx = M.ctx;
+    const PAL = M.theme === 'dark' ? PAL_DARK : PAL_LIGHT;
+    const G = M.game;
+    const x0 = M.cx - (w / 2) * M.mpp;
+    const y1 = M.cy + (h / 2) * M.mpp;
+    const mppCanvas = M.mpp / dpr;
+    const one = M.mpp;
+    const q = [x0, y1 - h * M.mpp, x0 + w * M.mpp, y1];
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = PAL.deep;
+    ctx.fillRect(0, 0, cw, ch);
+
+    ctx.setTransform(1 / mppCanvas, 0, 0, -1 / mppCanvas, -x0 / mppCanvas, y1 / mppCanvas);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    for (const L of G.layers) {
+      if (L.kind >= GM_KIND.building) {
+        if (L.kind !== GM_KIND.building || one > 28) continue;
+        ctx.fillStyle = PAL.block;
+        ctx.strokeStyle = PAL.blockEdge;
+        ctx.lineWidth = Math.min(one * 0.85, 1.3);
+        for (const c of L.chunks) {
+          if (hits(c.box, q, 2)) {
+            const p = areaPath(c);
+            ctx.fill(p, 'evenodd');
+            if (one < 3.5) ctx.stroke(p);
+          }
+        }
+        continue;
+      }
+      ctx.fillStyle = L.kind < GM_KIND.land
+        ? (PAL.depth[L.kind - GM_KIND.depth] || PAL.deep)
+        : ({ [GM_KIND.land]: PAL.land, [GM_KIND.sand]: PAL.sand, [GM_KIND.wild]: PAL.wild, [GM_KIND.park]: PAL.park }[L.kind] || PAL.land);
+      for (const c of L.chunks) {
+        if (hits(c.box, q, PAD)) ctx.fill(areaPath(c), 'evenodd');
+      }
+    }
+
+    if (G.bordersPath && one > 2.5) {
+      ctx.strokeStyle = PAL.border;
+      ctx.lineWidth = one * 1.4;
+      ctx.setLineDash([one * 6, one * 6]);
+      ctx.stroke(G.bordersPath);
+      ctx.setLineDash([]);
+    }
+
+    const shown = ROAD_ORDER.filter(k => one <= RS[k].far && G.roads[k]?.length);
+    for (const pass of ['edge', 'fill']) {
+      for (const k of shown) {
+        const st = PAL.roads ? { ...RS[k], ...PAL.roads[k] } : RS[k];
+        if (pass === 'edge' && !st.edge) continue;
+        const wFill = Math.max(st.w, st.px * one);
+        const wEdge = wFill + Math.max(2.2, 1.35 * one);
+        ctx.lineWidth = pass === 'edge' ? wEdge : wFill;
+        ctx.strokeStyle = pass === 'edge' ? st.edge : st.fill;
+        ctx.setLineDash(st.dash && pass === 'fill' ? st.dash.map(v => v * Math.max(one, 1)) : []);
+        ctx.lineCap = st.dash ? 'butt' : 'round';
+        for (const s of G.roads[k]) {
+          if (hits(s.box, q, 24)) ctx.stroke(roadPath(s));
+        }
+      }
+    }
+    ctx.setLineDash([]);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Place names
+    if (M.showLabels && Array.isArray(M.leonida?.places)) {
+      const taken = [];
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const rank = { town: 0, county: 1, area: 2 };
+      const sorted = [...M.leonida.places].sort((a, b) => (rank[a.kind] ?? 3) - (rank[b.kind] ?? 3));
+
+      for (const pl of sorted) {
+        if (pl.kind === 'county' && one < 6) continue;
+        if (pl.kind === 'town' && (one > 36 || one < 0.7)) continue;
+        if (pl.kind === 'area' && one > 11) continue;
+        const [sx, sy] = worldToScreen(pl.x, pl.y);
+        if (sx < -60 || sx > w + 60 || sy < -24 || sy > h + 24) continue;
+
+        let text = pl.name;
+        if (pl.kind === 'county') {
+          text = pl.name.toUpperCase();
+          ctx.font = '800 13px Segoe UI, sans-serif';
+          ctx.fillStyle = PAL.labelCounty;
+          ctx.strokeStyle = PAL.labelCountyStroke;
+          ctx.lineWidth = 3;
+        } else if (pl.kind === 'town') {
+          ctx.font = '800 13px Segoe UI, sans-serif';
+          ctx.fillStyle = PAL.labelTown;
+          ctx.strokeStyle = PAL.labelTownStroke;
+          ctx.lineWidth = 3.5;
+        } else {
+          ctx.font = '700 11px Segoe UI, sans-serif';
+          ctx.fillStyle = PAL.labelArea;
+          ctx.strokeStyle = PAL.labelAreaStroke;
+          ctx.lineWidth = 3;
+        }
+        const tw = ctx.measureText(text).width + 12;
+        const th = 18;
+        const box = [sx - tw / 2, sy - th / 2, sx + tw / 2, sy + th / 2];
+        if (taken.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+        taken.push(box);
+        ctx.strokeText(text, sx, sy);
+        ctx.fillText(text, sx, sy);
+      }
+    }
+
+    // Pins
+    M.visiblePins = [];
+    M.saveDoneActiveCount = 0;
+    const ptsMap = M.places?.pts || {};
+    const pinScale = window.LeonidaSettings ? ({ small: 0.78, normal: 1, large: 1.32 }[window.LeonidaSettings.get('mapPinSize')] || 1) : 1;
+    const radius = (one < 2 ? 7 : (one < 8 ? 6 : 4.8)) * pinScale;
+
+    for (const catId of M.enabled) {
+      const cat = M.catsById[catId];
+      const data = ptsMap[catId];
+      if (!cat || !data || !Array.isArray(data.p)) continue;
+      const coords = data.p;
+      const ids = data.id || [];
+      const titles = data.t || {};
+      const color = cat.color || '#38e8ff';
+      const count = Math.floor(coords.length / 3);
+
+      for (let i = 0; i < count; i++) {
+        const x = coords[i * 3];
+        const y = coords[i * 3 + 1];
+        const z = coords[i * 3 + 2];
+        const key = pinKey(catId, i, ids[i]);
+        const rawTitle = titles[String(i)] || '';
+        const saveInfo = getSavePinInfo(catId, rawTitle);
+        const manualDone = M.checked.has(key);
+        const saveDone = saveInfo?.status === 'done';
+        if (saveDone) M.saveDoneActiveCount++;
+        const savePartial = saveInfo?.status === 'partial';
+        const isDone = manualDone || saveDone;
+        if (M.hideChecked && isDone) continue;
+
+        const [sx, sy] = worldToScreen(x, y);
+        if (sx < -16 || sx > w + 16 || sy < -16 || sy > h + 16) continue;
+
+        const isSel = M.selectedPin && M.selectedPin.key === key;
+        const isHov = M.hoveredPin && M.hoveredPin.key === key;
+        const r = isSel ? radius + 3.2 : (isHov ? radius + 2 : radius);
+
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.fillStyle = isDone ? 'rgba(34, 197, 94, 0.52)' : (savePartial ? '#f59e0b' : color);
+        ctx.fill();
+        ctx.lineWidth = isSel ? 2.8 : 1.7;
+        ctx.strokeStyle = isSel ? '#ffffff' : (isDone ? '#16a34a' : (savePartial ? '#fef08a' : '#090b12'));
+        ctx.stroke();
+
+        M.visiblePins.push({
+          key,
+          catId,
+          catName: M.meta.catsFr[catId] || cat.name || catId,
+          color,
+          title: rawTitle || (M.meta.catsFr[catId] || cat.name) + ' #' + (i + 1),
+          x, y, z, sx, sy, r,
+          checked: manualDone,
+          saveInfo,
+        });
+      }
+    }
+
+    // Multi-stop optimized tour route (① -> ② -> ... -> ⑩)
+    if (M.route.length) {
+      ctx.save();
+      ctx.beginPath();
+      let started = false;
+      if (M.playerPos && Number.isFinite(M.playerPos.x)) {
+        const [px, py] = worldToScreen(M.playerPos.x, M.playerPos.y);
+        ctx.moveTo(px, py);
+        started = true;
+      }
+      for (const stop of M.route) {
+        const [sx, sy] = worldToScreen(stop.x, stop.y);
+        if (!started) { ctx.moveTo(sx, sy); started = true; }
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.setLineDash([9, 6]);
+      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = '#ff9a5a';
+      ctx.shadowColor = '#ff5f87';
+      ctx.shadowBlur = 10;
+      ctx.stroke();
+      ctx.restore();
+
+      // Draw numbered step badges ①..⑩
+      ctx.font = '900 11px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      M.route.forEach((stop, idx) => {
+        const [sx, sy] = worldToScreen(stop.x, stop.y);
+        ctx.beginPath();
+        ctx.arc(sx, sy, 11, 0, Math.PI * 2);
+        ctx.fillStyle = idx === 0 ? '#ff5f87' : '#ff9a5a';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        ctx.fillStyle = '#090b12';
+        ctx.fillText(String(idx + 1), sx, sy + 0.5);
+      });
+    }
+
+    // Custom right-click pin
+    if (M.customPin) {
+      const [sx, sy] = worldToScreen(M.customPin.x, M.customPin.y);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 9, 0, Math.PI * 2);
+      ctx.fillStyle = '#facc15';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#090b12';
+      ctx.stroke();
+      ctx.font = '800 11px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fde047';
+      ctx.strokeStyle = '#090b12';
+      ctx.lineWidth = 3;
+      ctx.strokeText('📌 Mon repère', sx, sy - 16);
+      ctx.fillText('📌 Mon repère', sx, sy - 16);
+    }
+
+    // Player current position pin + optional route line to selected pin
+    if (M.playerPos && Number.isFinite(M.playerPos.x) && Number.isFinite(M.playerPos.y)) {
+      const [sx, sy] = worldToScreen(M.playerPos.x, M.playerPos.y);
+      if (!M.route.length && M.selectedPin && Number.isFinite(M.selectedPin.x) && Number.isFinite(M.selectedPin.y)) {
+        const [tx, ty] = worldToScreen(M.selectedPin.x, M.selectedPin.y);
+        ctx.save();
+        ctx.beginPath();
+        ctx.setLineDash([8, 6]);
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(tx, ty);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#38e8ff';
+        ctx.shadowColor = '#38e8ff';
+        ctx.shadowBlur = 8;
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.beginPath();
+      ctx.arc(sx, sy, 15, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 95, 135, 0.30)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(sx, sy, 7, 0, Math.PI * 2);
+      ctx.fillStyle = '#ff5f87';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+
+      ctx.font = '800 12px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#090b12';
+      ctx.lineWidth = 3.5;
+      const who = M.playerPos.character ? M.playerPos.character.charAt(0).toUpperCase() + M.playerPos.character.slice(1) : 'Ma position';
+      const lbl = '📍 ' + who;
+      ctx.strokeText(lbl, sx, sy - 19);
+      ctx.fillText(lbl, sx, sy - 19);
+    }
+
+    updateHideLabel();
+    const countEl = document.getElementById('map-pin-count');
+    if (countEl) {
+      const zoomLabel = one < 1 ? `${(one * 100).toFixed(0)} cm/px` : `${one.toFixed(1)} m/px`;
+      const routeTxt = M.route.length ? ` • 🧭 Tournée ${M.route.length} pts (${(M.routeDistM / 1000).toFixed(2).replace('.', ',')} km)` : '';
+      countEl.textContent = `${M.visiblePins.length.toLocaleString('fr-FR')} points visibles • Vectoriel (${zoomLabel})${routeTxt}`;
+    }
+  }
+
+  function findPinAt(mx, my) {
+    let best = null;
+    let bestDist = 14;
+    for (let i = M.visiblePins.length - 1; i >= 0; i--) {
+      const p = M.visiblePins[i];
+      const d = Math.hypot(mx - p.sx, my - p.sy);
+      if (d <= Math.max(p.r + 5, bestDist)) {
+        bestDist = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  function renderPopup() {
+    const box = document.getElementById('map-popup');
+    if (!box) return;
+    const p = M.selectedPin;
+    if (!p) { box.style.display = 'none'; return; }
+    const isChecked = M.checked.has(p.key);
+    const si = p.saveInfo;
+    const distTxt = distFromPlayer(p.x, p.y);
+    let saveBadge = '';
+    if (si) {
+      if (si.status === 'done') saveBadge = `<div class="tip-box" style="border-color:#22c55e;background:rgba(34,197,94,0.14);color:#86efac;"><b>✅ Validé dans ta save PS5</b>${si.detail ? ' — ' + esc(si.detail) : ''}</div>`;
+      else if (si.status === 'partial') saveBadge = `<div class="tip-box" style="border-color:#f59e0b;background:rgba(245,158,11,0.14);color:#fde68a;"><b>🔄 Entamé dans ta save PS5</b>${si.detail ? ' — ' + esc(si.detail) : ''}</div>`;
+      else saveBadge = `<div class="tip-box" style="border-color:#f43f5e;background:rgba(244,63,94,0.12);color:#fda4af;"><b>❌ Pas encore fait dans ta save PS5</b>${si.detail ? ' — ' + esc(si.detail) : ''}</div>`;
+    }
+    box.style.display = 'block';
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+        <div>
+          <span class="badge" style="background:${esc(p.color)}26;color:${esc(p.color)};border:1px solid ${esc(p.color)}66;">${esc(p.catName)}</span>
+          <div style="font-weight:800;font-size:15px;margin-top:6px;">${esc(p.title)}</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:2px;">Coords : X ${Math.round(p.x)}, Y ${Math.round(p.y)}, Z ${Math.round(p.z)}</div>
+          ${distTxt ? `<div style="font-size:12px;color:var(--cyan);margin-top:2px;">🧭 ${esc(distTxt)}</div>` : ''}
+        </div>
+        <button class="btn" id="map-pop-close" style="padding:4px 9px;">✕</button>
+      </div>
+      ${saveBadge}
+      <div style="display:flex;gap:8px;margin-top:12px;">
+        <button class="btn ${isChecked ? '' : 'btn-primary'}" id="map-pop-toggle" style="flex:1;">
+          ${isChecked ? '↩️ Retirer coche' : '✅ Cocher fait'}
+        </button>
+        <button class="btn" id="map-pop-zoom" title="Zoomer sur ce lieu">🎯 Zoom</button>
+      </div>
+    `;
+    document.getElementById('map-pop-close').onclick = () => { M.selectedPin = null; renderPopup(); scheduleDraw(); };
+    document.getElementById('map-pop-zoom').onclick = () => centerOn(p.x, p.y, 1.0);
+    document.getElementById('map-pop-toggle').onclick = () => {
+      if (M.checked.has(p.key)) M.checked.delete(p.key);
+      else M.checked.add(p.key);
+      saveChecked();
+      if (M.route.length) buildOptimizedRoute(M.route.length, false);
+      renderPopup();
+      renderSidebar();
+      scheduleDraw();
+    };
+  }
+
+  function renderSidebar() {
+    const side = document.getElementById('map-sidebar-list');
+    if (!side || !M.places) return;
+    const q = M.catSearch.trim().toLowerCase();
+    const ptsMap = M.places.pts || {};
+
+    // Instant matching named places when typing 2+ chars
+    let placeHitsHtml = '';
+    if (q.length >= 2) {
+      const hitsList = M.searchIndex.filter(it => it.titleLow.includes(q)).slice(0, 12);
+      if (hitsList.length) {
+        placeHitsHtml = `
+          <div class="map-search-hits">
+            <div style="font-size:11px;font-weight:700;color:var(--cyan);margin-bottom:5px;">📍 Lieux trouvés (${hitsList.length}${hitsList.length === 12 ? '+' : ''})</div>
+            ${hitsList.map((it, idx) => {
+              const si = getSavePinInfo(it.catId, it.title);
+              const ico = si?.status === 'done' ? '✅' : (si?.status === 'partial' ? '🔄' : '•');
+              return `<button class="map-hit-btn" data-hit="${idx}">
+                <span class="dot" style="background:${esc(it.color)}"></span>
+                <span style="flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${ico} <b>${esc(it.title)}</b> <span style="color:var(--muted)">(${esc(it.catName)})</span></span>
+              </button>`;
+            }).join('')}
+          </div>
+        `;
+        M._lastHits = hitsList;
+      }
+    }
+
+    const groupsHtml = (M.places.groups || []).map(g => {
+      if (g.id === 'spawns' && !q) return '';
+      const cats = (g.cats || []).map(cid => M.catsById[cid]).filter(c => {
+        if (!c || !ptsMap[c.id]) return false;
+        const fr = M.meta.catsFr[c.id] || c.name;
+        if (q && !(fr.toLowerCase().includes(q) || (c.name || '').toLowerCase().includes(q))) return false;
+        return true;
+      });
+      if (!cats.length) return '';
+      const activeCount = cats.filter(c => M.enabled.has(c.id)).length;
+      const openByDefault = Boolean(q) || activeCount > 0 || ['collectibles', 'stunts', 'activities', 'crime'].includes(g.id);
+      return `
+        <details class="map-grp" ${openByDefault ? 'open' : ''}>
+          <summary>
+            <span>${esc(M.meta.groupsFr[g.id] || g.name)}</span>
+            <span class="badge ${activeCount ? 'b-info' : 'b-muted'}">${activeCount}/${cats.length}</span>
+          </summary>
+          <div class="map-cats">
+            ${cats.map(c => {
+              const on = M.enabled.has(c.id);
+              const st = categoryStats(c.id);
+              const fr = M.meta.catsFr[c.id] || c.name;
+              const rem = Math.max(0, st.total - st.done);
+              const countLabel = st.synced
+                ? `<span class="map-cat-n" style="color:${rem === 0 ? '#86efac' : '#67e8f9'}" title="Synchronisé avec ta save PS5">${rem === 0 ? '✅' : rem + ' rest.'}</span>`
+                : `<span class="map-cat-n">${st.done > 0 ? (st.total - st.done) + '/' : ''}${st.total}</span>`;
+              return `
+                <label class="map-cat ${on ? 'on' : ''}">
+                  <input type="checkbox" data-mapcat="${esc(c.id)}" ${on ? 'checked' : ''} />
+                  <span class="dot" style="background:${esc(c.color || '#38e8ff')}"></span>
+                  <span class="map-cat-name">${esc(fr)}</span>
+                  ${countLabel}
+                </label>
+              `;
+            }).join('')}
+          </div>
+        </details>
+      `;
+    }).join('');
+
+    side.innerHTML = placeHitsHtml + (groupsHtml || (placeHitsHtml ? '' : '<div style="font-size:12px;color:var(--muted);padding:12px;">Aucun calque ni lieu trouvé.</div>'));
+
+    side.querySelectorAll('[data-hit]').forEach(btn => {
+      btn.onclick = () => {
+        const it = M._lastHits?.[Number(btn.dataset.hit)];
+        if (!it) return;
+        M.enabled.add(it.catId);
+        M.selectedPin = { ...it, saveInfo: getSavePinInfo(it.catId, it.title), checked: M.checked.has(it.key) };
+        centerOn(it.x, it.y, 1.1);
+        renderSidebar();
+        renderPopup();
+      };
+    });
+
+    side.querySelectorAll('[data-mapcat]').forEach(cb => {
+      cb.onchange = () => {
+        const id = cb.dataset.mapcat;
+        if (cb.checked) M.enabled.add(id);
+        else M.enabled.delete(id);
+        renderSidebar();
+        scheduleDraw();
+      };
+    });
+  }
+
+  function applyPreset(preset) {
+    M.enabled.clear();
+    if (preset === 'collectibles') {
+      ['flamingos', 'cards', 'underwater', 'kenton', 'reading', 'watches', 'playlists', 'meditations'].forEach(c => M.enabled.add(c));
+    } else if (preset === 'stunts') {
+      ['stunt-jumps', 'base-jumps', 'under-bridges', 'knife-flights'].forEach(c => M.enabled.add(c));
+    } else if (preset === 'waink') {
+      ['landmarks', 'curiosities', 'sculptures', 'billboards', 'no-flusher'].forEach(c => M.enabled.add(c));
+    } else if (preset === 'activities') {
+      ['hoops', 'gyms', 'races', 'shooting-ranges', 'drone-races', 'pool', 'minigolf', 'arcade', 'fishing'].forEach(c => M.enabled.add(c));
+    } else if (preset === 'crime') {
+      ['operations', 'banks', 'big-banks', 'payday-loans', 'jewelry', 'convenience'].forEach(c => M.enabled.add(c));
+    }
+    M.selectedPin = null;
+    renderPopup();
+    renderSidebar();
+    scheduleDraw();
+  }
+
+  function focusCategory(catId) {
+    if (!catId) return;
+    M.enabled.clear();
+    M.enabled.add(catId);
+    M.selectedPin = null;
+  }
+
+  function buildOptimizedRoute(maxStops = 10, fitToRoute = true) {
+    if (!M.places?.pts) return;
+    const pool = [];
+    for (const catId of M.enabled) {
+      const cat = M.catsById[catId];
+      const data = M.places.pts[catId];
+      if (!cat || !data?.p) continue;
+      const coords = data.p, ids = data.id || [], titles = data.t || {};
+      const count = Math.floor(coords.length / 3);
+      for (let i = 0; i < count; i++) {
+        const key = pinKey(catId, i, ids[i]);
+        const rawTitle = titles[String(i)] || '';
+        const saveInfo = getSavePinInfo(catId, rawTitle);
+        if (M.checked.has(key) || saveInfo?.status === 'done') continue;
+        pool.push({
+          key, catId,
+          catName: M.meta.catsFr[catId] || cat.name || catId,
+          color: cat.color || '#38e8ff',
+          title: rawTitle || (M.meta.catsFr[catId] || cat.name) + ' #' + (i + 1),
+          x: coords[i * 3], y: coords[i * 3 + 1], z: coords[i * 3 + 2],
+          checked: false, saveInfo,
+        });
+      }
+    }
+    if (!pool.length) {
+      M.route = []; M.routeDistM = 0;
+      scheduleDraw();
+      return;
+    }
+    let curX = M.playerPos?.x ?? M.cx;
+    let curY = M.playerPos?.y ?? M.cy;
+    const route = [];
+    let totalD = 0;
+    const remaining = pool.slice();
+    while (route.length < maxStops && remaining.length) {
+      let bestIdx = 0, bestD = Infinity;
+      for (let i = 0; i < remaining.length; i++) {
+        const d = Math.hypot(remaining[i].x - curX, remaining[i].y - curY);
+        if (d < bestD) { bestD = d; bestIdx = i; }
+      }
+      const next = remaining.splice(bestIdx, 1)[0];
+      totalD += bestD;
+      route.push(next);
+      curX = next.x; curY = next.y;
+    }
+    M.route = route;
+    M.routeDistM = totalD;
+    const routeBtn = document.getElementById('map-route');
+    if (routeBtn) routeBtn.textContent = route.length ? `✕ Tournée (${route.length})` : '🧭 Tournée (10)';
+    if (route.length) {
+      M.selectedPin = route[0];
+      renderPopup();
+      if (fitToRoute) {
+        let minX = M.playerPos?.x ?? route[0].x, maxX = minX, minY = M.playerPos?.y ?? route[0].y, maxY = minY;
+        for (const s of route) {
+          if (s.x < minX) minX = s.x; if (s.x > maxX) maxX = s.x;
+          if (s.y < minY) minY = s.y; if (s.y > maxY) maxY = s.y;
+        }
+        const w = M.canvas?.clientWidth || 800;
+        const h = M.canvas?.clientHeight || 640;
+        M.cx = (minX + maxX) / 2;
+        M.cy = (minY + maxY) / 2;
+        M.mpp = Math.min(30, Math.max(1.2, Math.max((maxX - minX) / (w * 0.72), (maxY - minY) / (h * 0.72))));
+      }
+    }
+    scheduleDraw();
+  }
+
+  function clearRoute() {
+    M.route = [];
+    M.routeDistM = 0;
+    const routeBtn = document.getElementById('map-route');
+    if (routeBtn) routeBtn.textContent = '🧭 Tournée (10)';
+    scheduleDraw();
+  }
+
+  const REGIONS = {
+    all: null,
+    vicedale: { x: -450, y: -400, mpp: 5.5 },
+    mariana: { x: -4800, y: -5100, mpp: 8.5 },
+    kelly: { x: -6100, y: 3100, mpp: 8.5 },
+    leonard: { x: -1100, y: 4200, mpp: 7.5 },
+    lummox: { x: -3900, y: 7200, mpp: 8.0 },
+  };
+
+  function focusRegion(key) {
+    if (key === 'all' || !REGIONS[key]) { fitView(); return; }
+    const rg = REGIONS[key];
+    M.cx = rg.x; M.cy = rg.y; M.mpp = rg.mpp;
+    scheduleDraw();
+  }
+
+  function jumpToPlace(item) {
+    if (!item) return;
+    M.enabled.add(item.catId);
+    M.selectedPin = { ...item, saveInfo: getSavePinInfo(item.catId, item.title), checked: M.checked.has(item.key) };
+    M.cx = item.x; M.cy = item.y; M.mpp = 1.1;
+  }
+
+  function getSearchIndex() {
+    return M.searchIndex || [];
+  }
+
+  function focusNearestUnfinished() {
+    if (!M.playerPos || !Number.isFinite(M.playerPos.x) || !M.places?.pts) return;
+    let best = null;
+    let bestD = Infinity;
+    for (const catId of M.enabled) {
+      const cat = M.catsById[catId];
+      const data = M.places.pts[catId];
+      if (!cat || !data?.p) continue;
+      const coords = data.p, ids = data.id || [], titles = data.t || {};
+      const count = Math.floor(coords.length / 3);
+      for (let i = 0; i < count; i++) {
+        const key = pinKey(catId, i, ids[i]);
+        const rawTitle = titles[String(i)] || '';
+        const saveInfo = getSavePinInfo(catId, rawTitle);
+        if (M.checked.has(key) || saveInfo?.status === 'done') continue;
+        const x = coords[i * 3], y = coords[i * 3 + 1], z = coords[i * 3 + 2];
+        const d = Math.hypot(x - M.playerPos.x, y - M.playerPos.y);
+        if (d < bestD) {
+          bestD = d;
+          best = {
+            key, catId,
+            catName: M.meta.catsFr[catId] || cat.name || catId,
+            color: cat.color || '#38e8ff',
+            title: rawTitle || (M.meta.catsFr[catId] || cat.name) + ' #' + (i + 1),
+            x, y, z, checked: false, saveInfo,
+          };
+        }
+      }
+    }
+    if (!best) return;
+    M.selectedPin = best;
+    const midX = (M.playerPos.x + best.x) / 2;
+    const midY = (M.playerPos.y + best.y) / 2;
+    const w = M.canvas?.clientWidth || 800;
+    const h = M.canvas?.clientHeight || 640;
+    const span = Math.max(Math.abs(best.x - M.playerPos.x) / (w * 0.55), Math.abs(best.y - M.playerPos.y) / (h * 0.55), 1.0);
+    M.cx = midX;
+    M.cy = midY;
+    M.mpp = Math.min(28, Math.max(1.0, span));
+    renderPopup();
+    scheduleDraw();
+  }
+
+  function setFullscreen(on) {
+    M.fullscreen = Boolean(on);
+    const shell = document.querySelector('.map-shell');
+    const fsBtn = document.getElementById('map-fs');
+    if (shell) shell.classList.toggle('is-fullscreen', M.fullscreen);
+    if (fsBtn) fsBtn.textContent = M.fullscreen ? '✕ Quitter plein écran' : '⛶ Plein écran';
+    document.body.style.overflow = M.fullscreen ? 'hidden' : '';
+    setTimeout(scheduleDraw, 30);
+  }
+
+  async function mount(hostEl, playerPos, mapSync) {
+    M.playerPos = playerPos || null;
+    M.mapSync = mapSync || {};
+    hostEl.innerHTML = `
+      <div class="map-shell ${M.fullscreen ? 'is-fullscreen' : ''}">
+        <aside class="map-side card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <span style="font-weight:800;font-size:14px;">🗺️ Calques & Lieux</span>
+            <span class="badge b-done" style="font-size:10px;">Sync PS5</span>
+          </div>
+          <input type="search" id="map-cat-search" placeholder="Chercher un lieu (Fleeca, Ajax, sauts…)" value="${esc(M.catSearch)}" style="width:100%;margin-bottom:8px;" />
+          <div class="map-presets">
+            <button class="pill" data-preset="clear">Tout masquer</button>
+            <button class="pill" data-preset="collectibles">Collectibles</button>
+            <button class="pill" data-preset="stunts">Cascades</button>
+            <button class="pill" data-preset="waink">WAiNK</button>
+            <button class="pill" data-preset="activities">Activités</button>
+            <button class="pill" data-preset="crime">Crime</button>
+          </div>
+          <select id="map-region-select" style="width:100%;margin-bottom:8px;padding:6px 10px;font-size:12px;" title="Zoomer rapidement sur une région">
+            <option value="all">🌎 Zoom rapide : Tout Leonida</option>
+            <option value="vicedale">🏙️ Vice City & Vice Beach (Vice-Dale)</option>
+            <option value="mariana">🏝️ Leonida Keys & Key Lento (Mariana)</option>
+            <option value="kelly">⚓ Port Gellhorn & Buckskin (Kelly)</option>
+            <option value="leonard">🌴 Ambrosia, Belville & Waning Sands (Leonard)</option>
+            <option value="lummox">⛰️ Mount Kalaga & Nord (Lummox)</option>
+          </select>
+          <label class="map-toggle-row">
+            <input type="checkbox" id="map-hide-checked" ${M.hideChecked ? 'checked' : ''} />
+            <span>Masquer déjà faits (${M.saveDoneActiveCount} save + ${M.checked.size} cochés)</span>
+          </label>
+          <div id="map-sidebar-list" class="map-side-scroll">Chargement de la carte vectorielle…</div>
+          <div class="map-side-foot">
+            <button class="btn" id="map-export-checks" style="flex:1;padding:5px 8px;font-size:11px;">💾 Sauver coches</button>
+            <button class="btn" id="map-import-checks" style="flex:1;padding:5px 8px;font-size:11px;">📂 Charger</button>
+            <input type="file" id="map-import-file" accept=".json" style="display:none;" />
+          </div>
+        </aside>
+
+        <div class="map-stage card">
+          <canvas id="leonida-canvas"></canvas>
+          <div class="map-legend">
+            <span><i style="background:#22c55e"></i> Fait</span>
+            <span><i style="background:#f59e0b"></i> Entamé</span>
+            <span><i style="background:#ff5f87"></i> Position save</span>
+          </div>
+          <div class="map-controls">
+            <button class="btn" id="map-zoom-in" title="Zoomer (+)">＋</button>
+            <button class="btn" id="map-zoom-out" title="Dézoomer (-)">－</button>
+            <button class="btn" id="map-fit" title="Vue complète (0)">🗺️ Tout voir</button>
+            ${M.playerPos ? '<button class="btn btn-primary" id="map-me" title="Centrer sur ma position">📍 Ma position</button><button class="btn" id="map-nearest" title="Trouver le point non fait le plus proche (N)">🎯 Plus proche</button>' : ''}
+            <button class="btn" id="map-route" title="Tracer un itinéraire optimisé sur les 10 prochains points (R)">${M.route.length ? '✕ Tournée (' + M.route.length + ')' : '🧭 Tournée (10)'}</button>
+            <button class="btn" id="map-theme" title="Basculer thème clair / sombre">${M.theme === 'dark' ? '☀️ Clair' : '🌙 Sombre'}</button>
+            <button class="btn" id="map-labels" title="Afficher / masquer les villes">🏷️ Villes</button>
+            <button class="btn" id="map-fs" title="Plein écran">${M.fullscreen ? '✕ Quitter plein écran' : '⛶ Plein écran'}</button>
+            <a class="btn" href="https://mapgenie.io/grand-theft-auto-6/maps/leonida" target="_blank" rel="noopener" style="text-decoration:none;">↗ MapGenie</a>
+          </div>
+          <div class="map-statusbar">
+            <span id="map-pin-count">Chargement de la géométrie vectorielle…</span>
+            <span id="map-coords">Glisser pour déplacer • Molette / double-clic pour zoomer</span>
+          </div>
+          <div id="map-popup" class="map-popup" style="display:none;"></div>
+        </div>
+      </div>
+    `;
+
+    await ensureLoaded();
+    M.canvas = document.getElementById('leonida-canvas');
+    M.ctx = M.canvas.getContext('2d');
+
+    renderSidebar();
+    if (!M.initializedView) fitView();
+    else scheduleDraw();
+    renderPopup();
+
+    // Controls
+    document.getElementById('map-zoom-in').onclick = () => zoomBy(1.55);
+    document.getElementById('map-zoom-out').onclick = () => zoomBy(1 / 1.55);
+    document.getElementById('map-fit').onclick = () => fitView();
+    const meBtn = document.getElementById('map-me');
+    if (meBtn && M.playerPos) meBtn.onclick = () => centerOn(M.playerPos.x, M.playerPos.y, 1.6);
+    const nearBtn = document.getElementById('map-nearest');
+    if (nearBtn) nearBtn.onclick = () => { clearRoute(); focusNearestUnfinished(); };
+    const routeBtn = document.getElementById('map-route');
+    if (routeBtn) routeBtn.onclick = () => { if (M.route.length) clearRoute(); else buildOptimizedRoute(10, true); };
+    const regSel = document.getElementById('map-region-select');
+    if (regSel) regSel.onchange = (e) => focusRegion(e.target.value);
+    document.getElementById('map-theme').onclick = (e) => {
+      M.theme = M.theme === 'dark' ? 'light' : 'dark';
+      try { localStorage.setItem(THEME_KEY, M.theme); } catch (_) {}
+      e.target.textContent = M.theme === 'dark' ? '☀️ Clair' : '🌙 Sombre';
+      scheduleDraw();
+    };
+    document.getElementById('map-labels').onclick = () => { M.showLabels = !M.showLabels; scheduleDraw(); };
+    document.getElementById('map-fs').onclick = () => setFullscreen(!M.fullscreen);
+    document.getElementById('map-hide-checked').onchange = (e) => { M.hideChecked = e.target.checked; scheduleDraw(); };
+    document.getElementById('map-cat-search').oninput = (e) => { M.catSearch = e.target.value; renderSidebar(); };
+    hostEl.querySelectorAll('[data-preset]').forEach(btn => {
+      btn.onclick = () => applyPreset(btn.dataset.preset);
+    });
+
+    // Export / Import manual checkmarks
+    document.getElementById('map-export-checks').onclick = () => {
+      const blob = new Blob([JSON.stringify([...M.checked], null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'gta6-tracker-coches.json';
+      a.click();
+    };
+    document.getElementById('map-import-checks').onclick = () => document.getElementById('map-import-file').click();
+    document.getElementById('map-import-file').onchange = async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      try {
+        const arr = JSON.parse(await f.text());
+        if (Array.isArray(arr)) {
+          arr.forEach(k => M.checked.add(String(k)));
+          saveChecked();
+          renderSidebar();
+          renderPopup();
+          scheduleDraw();
+        }
+      } catch (_) {}
+    };
+
+    // Pan, zoom, double-click & click
+    M.canvas.onwheel = (e) => {
+      e.preventDefault();
+      const rect = M.canvas.getBoundingClientRect();
+      zoomBy(e.deltaY < 0 ? 1.25 : 1 / 1.25, e.clientX - rect.left, e.clientY - rect.top);
+    };
+    M.canvas.ondblclick = (e) => {
+      const rect = M.canvas.getBoundingClientRect();
+      zoomBy(2.0, e.clientX - rect.left, e.clientY - rect.top);
+    };
+    M.canvas.oncontextmenu = (e) => {
+      e.preventDefault();
+      const rect = M.canvas.getBoundingClientRect();
+      const [wx, wy] = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+      M.customPin = { x: wx, y: wy };
+      M.selectedPin = {
+        key: 'custom-pin', catId: 'custom', catName: 'Repère perso', color: '#facc15',
+        title: '📌 Mon repère personnalisé', x: wx, y: wy, z: 0, checked: false, saveInfo: null,
+      };
+      renderPopup();
+      scheduleDraw();
+    };
+    M.canvas.onpointerdown = (e) => {
+      if (e.button !== 0) return;
+      M.dragging = true;
+      M.dragMoved = false;
+      M.dragStartX = e.clientX;
+      M.dragStartY = e.clientY;
+      M.startCx = M.cx;
+      M.startCy = M.cy;
+      M.canvas.setPointerCapture(e.pointerId);
+    };
+    M.canvas.onpointermove = (e) => {
+      const rect = M.canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      if (M.dragging) {
+        const dx = e.clientX - M.dragStartX;
+        const dy = e.clientY - M.dragStartY;
+        if (Math.hypot(dx, dy) > 4) M.dragMoved = true;
+        M.cx = M.startCx - dx * M.mpp;
+        M.cy = M.startCy + dy * M.mpp;
+        scheduleDraw();
+        return;
+      }
+      const [wx, wy] = screenToWorld(mx, my);
+      const coordEl = document.getElementById('map-coords');
+      const hit = findPinAt(mx, my);
+      M.canvas.style.cursor = hit ? 'pointer' : 'grab';
+      if (coordEl) {
+        coordEl.textContent = hit
+          ? `${hit.catName} : ${hit.title} (X ${Math.round(hit.x)}, Y ${Math.round(hit.y)})`
+          : `Curseur : X ${Math.round(wx)}, Y ${Math.round(wy)}`;
+      }
+      if ((hit?.key || null) !== (M.hoveredPin?.key || null)) {
+        M.hoveredPin = hit;
+        scheduleDraw();
+      }
+    };
+    M.canvas.onpointerup = (e) => {
+      if (!M.dragging) return;
+      M.dragging = false;
+      if (!M.dragMoved) {
+        const rect = M.canvas.getBoundingClientRect();
+        const hit = findPinAt(e.clientX - rect.left, e.clientY - rect.top);
+        M.selectedPin = hit;
+        renderPopup();
+        scheduleDraw();
+      }
+    };
+    if (!M.keyBound) {
+      M.keyBound = true;
+      window.addEventListener('resize', scheduleDraw);
+      window.addEventListener('keydown', (e) => {
+        const tag = (e.target?.tagName || '').toLowerCase();
+        const inInput = tag === 'input' || tag === 'textarea' || tag === 'select';
+        if (e.key === 'Escape') {
+          if (M.selectedPin) { M.selectedPin = null; renderPopup(); scheduleDraw(); }
+          else if (M.fullscreen) setFullscreen(false);
+          return;
+        }
+        if (inInput || !document.getElementById('leonida-canvas')) return;
+        if (e.key === 'f' || e.key === 'F') setFullscreen(!M.fullscreen);
+        else if (e.key === 'n' || e.key === 'N') { clearRoute(); focusNearestUnfinished(); }
+        else if (e.key === 'r' || e.key === 'R') {
+          const stops = Number(window.LeonidaSettings?.get('mapTourStops') || 10);
+          if (M.route.length) clearRoute(); else buildOptimizedRoute(stops, true);
+        }
+        else if (e.key === '+' || e.key === '=') zoomBy(1.4);
+        else if (e.key === '-' || e.key === '_') zoomBy(1 / 1.4);
+        else if (e.key === '0') fitView();
+      });
+    }
+  }
+
+  function focusNearest() { clearRoute(); focusNearestUnfinished(); }
+  function toggleTour() {
+    const stops = Number(window.LeonidaSettings?.get('mapTourStops') || 10);
+    if (M.route.length) clearRoute(); else buildOptimizedRoute(stops, true);
+  }
+  window.addEventListener('leonida:settings-changed', (e) => {
+    const c = e.detail || {};
+    if (c.mapTheme && M.theme !== c.mapTheme) M.theme = c.mapTheme;
+    if (typeof c.mapHideDone === 'boolean') M.hideChecked = c.mapHideDone;
+    if (typeof c.mapShowLabels === 'boolean') M.showLabels = c.mapShowLabels;
+    scheduleDraw();
+  });
+
+  return { mount, focusCategory, ensureLoaded, getSearchIndex, jumpToPlace, buildOptimizedRoute, focusNearest, toggleTour };
+})();

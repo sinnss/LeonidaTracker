@@ -1,0 +1,25 @@
+# Build artifacts & compiled binaries (uploaded via GitHub Releases)
+dist/
+build/payload.zip
+build/leonida.ico
+build/LeonidaTrackerLauncher.cs
+
+# Personal data, PS5 saves & local history (NEVER commit)
+data/
+consoles/
+sessions/
+window-profile/
+history.json
+config.json
+*.dat
+SARC*
+AGENT_BRIEF.md
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.DS_Store
+Thumbs.db

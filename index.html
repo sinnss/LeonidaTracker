@@ -1,0 +1,2423 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LeonidaTracker — Suivi 100 % & Platine GTA VI</title>
+  <meta name="theme-color" content="#090b12" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ff5f87'/%3E%3Cstop offset='100%25' stop-color='%23ff9a5a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='15' fill='url(%23g)'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-family='Segoe UI,Arial,sans-serif' font-weight='900' font-size='32' fill='%230c0f1a'%3EVI%3C/text%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #090b12;
+      --bg-grad: radial-gradient(circle at 12% 0%, rgba(255, 95, 135, 0.14), transparent 38%),
+                 radial-gradient(circle at 88% 5%, rgba(56, 232, 255, 0.12), transparent 36%);
+      --card: #121625;
+      --card-2: #181e32;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #eef2ff;
+      --muted: #94a3b8;
+      --pink: #ff5f87;
+      --coral: #ff9a5a;
+      --cyan: #38e8ff;
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.14);
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.15);
+      --red: #f43f5e;
+      --red-bg: rgba(244, 63, 94, 0.14);
+      --purple: #a78bfa;
+      --radius: 14px;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      background-image: var(--bg-grad);
+      background-attachment: fixed;
+      color: var(--text);
+      line-height: 1.45;
+      min-height: 100vh;
+    }
+
+    /* Top bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(14px);
+      background: rgba(9, 11, 18, 0.84);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .logo {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--pink), var(--coral));
+      display: grid;
+      place-items: center;
+      font-weight: 900;
+      font-size: 16px;
+      color: #0b0d14;
+      letter-spacing: -0.5px;
+      box-shadow: 0 4px 18px rgba(255, 95, 135, 0.35);
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: 0.2px;
+    }
+    .brand small {
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .readonly-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--green-bg);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      color: #86efac;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    select, input[type="search"] {
+      background: var(--card-2);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 13px;
+      outline: none;
+    }
+    select:focus, input[type="search"]:focus {
+      border-color: var(--cyan);
+    }
+    .btn {
+      background: var(--card-2);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.15s ease;
+    }
+    .btn:hover { background: #232b45; border-color: var(--cyan); }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--pink), var(--coral));
+      color: #090b12;
+      border: none;
+    }
+    .btn-primary:hover { filter: brightness(1.08); }
+
+    /* Container */
+    .container {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 20px 24px 60px;
+    }
+
+    /* Hero */
+    .hero {
+      display: grid;
+      grid-template-columns: 270px 1fr;
+      gap: 18px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 900px) {
+      .hero { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+    }
+    .ring-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      background: linear-gradient(160deg, rgba(255, 95, 135, 0.12), rgba(18, 22, 37, 0.96) 55%);
+    }
+    .ring-wrap {
+      position: relative;
+      width: 158px;
+      height: 158px;
+      margin-bottom: 10px;
+    }
+    .ring-wrap svg { transform: rotate(-90deg); width: 158px; height: 158px; }
+    .ring-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .ring-pct {
+      font-size: 32px;
+      font-weight: 900;
+      background: linear-gradient(135deg, #fff, var(--cyan));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      line-height: 1.05;
+    }
+    .ring-sub {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .save-meta {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 6px;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 12px;
+      align-content: start;
+    }
+    .kpi {
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      cursor: pointer;
+      transition: 0.15s ease;
+    }
+    .kpi:hover { border-color: rgba(56, 232, 255, 0.4); transform: translateY(-1px); }
+    .kpi-label {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .kpi-val {
+      font-size: 24px;
+      font-weight: 800;
+      margin: 6px 0 4px;
+    }
+    .kpi-foot {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Priority next box */
+    .next-box {
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(56, 232, 255, 0.06);
+      border: 1px solid rgba(56, 232, 255, 0.22);
+    }
+    .next-box-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--cyan);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      margin-bottom: 8px;
+    }
+    .next-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .next-chip {
+      font-size: 12px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border-strong);
+      border-radius: 999px;
+      padding: 5px 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .next-chip b { color: var(--coral); }
+
+    /* Progress bar */
+    .bar {
+      width: 100%;
+      height: 7px;
+      background: rgba(255, 255, 255, 0.08);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--pink), var(--coral), var(--cyan));
+      transition: width 0.3s ease;
+    }
+    .bar-fill.done { background: var(--green); }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 6px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .tab {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid transparent;
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: 0.15s ease;
+    }
+    .tab:hover { color: var(--text); background: var(--card-2); }
+    .tab.active {
+      color: #090b12;
+      background: linear-gradient(135deg, var(--pink), var(--coral));
+      box-shadow: 0 4px 14px rgba(255, 95, 135, 0.25);
+    }
+
+    /* Toolbar */
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .filter-group {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      background: var(--card-2);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .pill:hover { color: var(--text); border-color: var(--border-strong); }
+    .pill.active {
+      background: rgba(56, 232, 255, 0.16);
+      border-color: var(--cyan);
+      color: #cffafe;
+    }
+
+    /* Section titles & grids */
+    .sec-title {
+      font-size: 14px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--cyan);
+      margin: 20px 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sec-title:first-child { margin-top: 0; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+      gap: 12px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 12px;
+    }
+
+    /* Checklist Row */
+    .row-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 13px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .row-card.is-done {
+      border-color: rgba(34, 197, 94, 0.28);
+      background: linear-gradient(180deg, rgba(34, 197, 94, 0.05), var(--card));
+    }
+    .row-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .row-title { font-weight: 700; font-size: 14px; }
+    .row-orig { font-size: 11px; color: var(--muted); }
+    .row-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .b-done { background: var(--green-bg); color: #86efac; }
+    .b-todo { background: var(--red-bg); color: #fda4af; }
+    .b-prog { background: var(--amber-bg); color: #fcd34d; }
+    .b-info { background: rgba(56, 232, 255, 0.14); color: #67e8f9; }
+    .b-muted { background: rgba(148, 163, 184, 0.15); color: #cbd5e1; }
+    .b-plat { background: rgba(167, 139, 250, 0.2); color: #ddd6fe; }
+    .b-gold { background: rgba(250, 204, 21, 0.2); color: #fde047; }
+    .b-silver { background: rgba(203, 213, 225, 0.2); color: #e2e8f0; }
+    .b-bronze { background: rgba(217, 119, 6, 0.22); color: #fdba74; }
+
+    /* Accordion / details */
+    details.acc {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      margin-bottom: 10px;
+      overflow: hidden;
+    }
+    details.acc summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-weight: 700;
+    }
+    details.acc summary::-webkit-details-marker { display: none; }
+    details.acc summary:hover { background: var(--card-2); }
+    .acc-body {
+      padding: 0 16px 16px;
+      border-top: 1px solid var(--border);
+    }
+
+    .item-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .item-pill {
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 13px;
+    }
+    .item-pill.done {
+      border-color: rgba(34, 197, 94, 0.26);
+      opacity: 0.85;
+    }
+    .item-desc {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+
+    .empty {
+      text-align: center;
+      padding: 36px 16px;
+      color: var(--muted);
+      background: var(--card);
+      border: 1px dashed var(--border-strong);
+      border-radius: 12px;
+    }
+
+    .loading {
+      text-align: center;
+      padding: 60px 20px;
+      color: var(--muted);
+      font-size: 15px;
+    }
+
+    .sub-tabs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .stat-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .mini-stat {
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      min-width: 140px;
+    }
+    .mini-stat small { display: block; color: var(--muted); font-size: 11px; }
+    .mini-stat b { font-size: 18px; }
+
+    /* Challenge guide tip box & map buttons */
+    .tip-box {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(56, 232, 255, 0.08);
+      border-left: 3px solid var(--cyan);
+      font-size: 12px;
+      color: #dbeafe;
+      line-height: 1.45;
+    }
+    .tip-box b { color: var(--cyan); }
+    .map-link-btn {
+      margin-top: 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: rgba(255, 95, 135, 0.14);
+      border: 1px solid rgba(255, 95, 135, 0.35);
+      color: #fda4af;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .map-link-btn:hover {
+      background: rgba(255, 95, 135, 0.28);
+      color: #fff;
+    }
+    .challenge-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .challenge-card {
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .challenge-card.done {
+      border-color: rgba(34, 197, 94, 0.3);
+      opacity: 0.85;
+    }
+
+    /* Official Leonida Map */
+    .map-shell {
+      display: grid;
+      grid-template-columns: 315px 1fr;
+      gap: 14px;
+      min-height: 680px;
+    }
+    .map-shell.is-fullscreen {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: var(--bg);
+      padding: 12px;
+      height: 100vh;
+      min-height: 100vh;
+      grid-template-columns: 320px 1fr;
+    }
+    .map-shell.is-fullscreen .map-side { max-height: calc(100vh - 24px); }
+    .map-shell.is-fullscreen .map-stage { height: calc(100vh - 24px); min-height: calc(100vh - 24px); }
+    @media (max-width: 960px) {
+      .map-shell { grid-template-columns: 1fr; }
+    }
+    .map-side {
+      display: flex;
+      flex-direction: column;
+      max-height: 740px;
+      padding: 14px;
+    }
+    .map-side-foot {
+      display: flex;
+      gap: 6px;
+      padding-top: 8px;
+      margin-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+    .map-search-hits {
+      margin-bottom: 10px;
+      padding: 8px;
+      border-radius: 10px;
+      background: rgba(56, 232, 255, 0.08);
+      border: 1px solid rgba(56, 232, 255, 0.25);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .map-hit-btn {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      width: 100%;
+      background: rgba(15, 23, 42, 0.72);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .map-hit-btn:hover { border-color: var(--cyan); background: #1e293b; }
+    .map-hit-btn .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .map-legend {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: rgba(12, 16, 28, 0.86);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border-strong);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #e2e8f0;
+      z-index: 5;
+    }
+    .map-legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .map-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+    .wallet-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .wallet-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .wallet-pill b { color: #86efac; }
+    .next-chip.clickable { cursor: pointer; transition: 0.15s ease; }
+    .next-chip.clickable:hover { border-color: var(--pink); background: rgba(255, 95, 135, 0.15); }
+    .map-presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-bottom: 8px;
+    }
+    .map-presets .pill { padding: 4px 9px; font-size: 11px; }
+    .map-toggle-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+      padding: 6px 2px 10px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .map-side-scroll {
+      overflow-y: auto;
+      margin-top: 8px;
+      padding-right: 4px;
+      flex: 1;
+    }
+    .map-grp {
+      margin-bottom: 6px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--card-2);
+      overflow: hidden;
+    }
+    .map-grp summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 8px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .map-grp summary::-webkit-details-marker { display: none; }
+    .map-cats {
+      padding: 4px 8px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .map-cat {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      padding: 4px 6px;
+      border-radius: 6px;
+      cursor: pointer;
+      color: var(--muted);
+    }
+    .map-cat:hover { background: rgba(255,255,255,0.05); color: var(--text); }
+    .map-cat.on { color: var(--text); background: rgba(56, 232, 255, 0.08); }
+    .map-cat .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+    .map-cat-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .map-cat-n { font-size: 11px; color: var(--muted); }
+
+    .map-stage {
+      position: relative;
+      padding: 0;
+      overflow: hidden;
+      min-height: 680px;
+      height: 740px;
+    }
+    #leonida-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+    }
+    .map-controls {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      z-index: 5;
+    }
+    .map-controls .btn {
+      background: rgba(12, 16, 28, 0.88);
+      backdrop-filter: blur(8px);
+      padding: 6px 11px;
+      font-size: 12px;
+    }
+    .map-statusbar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(9, 11, 18, 0.85);
+      backdrop-filter: blur(6px);
+      border-top: 1px solid var(--border);
+      padding: 7px 14px;
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .map-popup {
+      position: absolute;
+      left: 14px;
+      bottom: 44px;
+      width: 310px;
+      max-width: calc(100% - 28px);
+      background: rgba(15, 20, 34, 0.96);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 14px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      z-index: 6;
+    }
+
+    /* Ctrl+K Universal Palette, Floating Timer & Toast */
+    .cmd-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 200;
+      background: rgba(5, 7, 13, 0.72);
+      backdrop-filter: blur(8px);
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding-top: 9vh;
+    }
+    .cmd-modal {
+      width: 680px;
+      max-width: calc(100% - 28px);
+      max-height: 76vh;
+      display: flex;
+      flex-direction: column;
+      background: #101524;
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+    }
+    .cmd-list {
+      overflow-y: auto;
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 58vh;
+    }
+    .cmd-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 9px;
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .cmd-item:hover { border-color: var(--cyan); background: #202842; }
+    .timer-float {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      width: 300px;
+      z-index: 150;
+      background: rgba(16, 21, 36, 0.96);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.6);
+    }
+    .sg-toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%) translateY(20px);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 250;
+      background: #182036;
+      color: #eef2ff;
+      border: 1px solid var(--cyan);
+      border-radius: 999px;
+      padding: 9px 18px;
+      font-size: 13px;
+      font-weight: 700;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+      transition: 0.2s ease;
+    }
+    .sg-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* Options & Paramètres */
+    .set-grid { display: flex; flex-direction: column; gap: 10px; }
+    .set-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      padding: 11px 13px;
+      border-radius: 11px;
+      background: var(--card-2);
+      border: 1px solid var(--border);
+    }
+    .set-lbl { font-weight: 700; font-size: 13.5px; }
+    .set-desc { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+    .set-ctl {
+      min-width: 210px;
+      max-width: 260px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      font-size: 12.5px;
+    }
+    .set-range { width: 170px; accent-color: var(--pink); cursor: pointer; }
+    .set-chk { width: 19px; height: 19px; accent-color: var(--pink); cursor: pointer; flex-shrink: 0; }
+
+    /* Coach IA Leonida Drawer + Floating Button */
+    .coach-fab {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 160;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 16px;
+      border-radius: 999px;
+      border: 1px solid rgba(56, 232, 255, 0.45);
+      background: linear-gradient(135deg, var(--pink), var(--coral));
+      color: #090b12;
+      font-weight: 900;
+      font-size: 13.5px;
+      cursor: pointer;
+      box-shadow: 0 12px 32px rgba(255, 95, 135, 0.35);
+      transition: transform 0.15s ease;
+    }
+    .coach-fab:hover { transform: translateY(-2px); }
+    .coach-drawer {
+      position: fixed;
+      top: 0;
+      right: -460px;
+      width: 440px;
+      max-width: 96vw;
+      height: 100vh;
+      z-index: 210;
+      background: #0e1322;
+      border-left: 1px solid var(--border-strong);
+      box-shadow: -16px 0 48px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      transition: right 0.22s ease;
+    }
+    .coach-drawer.open { right: 0; }
+    .coach-head {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      background: var(--card);
+    }
+    .coach-chips {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      background: rgba(9, 11, 18, 0.55);
+    }
+    .coach-chip {
+      padding: 5px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--card-2);
+      color: var(--text);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .coach-chip:hover { border-color: var(--cyan); color: var(--cyan); }
+    .coach-msgs {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .coach-bubble {
+      padding: 10px 13px;
+      border-radius: 12px;
+      font-size: 13px;
+      line-height: 1.48;
+      max-width: 92%;
+      word-break: break-word;
+    }
+    .coach-bubble.user {
+      align-self: flex-end;
+      background: linear-gradient(135deg, rgba(255,95,135,0.28), rgba(255,154,90,0.22));
+      border: 1px solid rgba(255,95,135,0.42);
+    }
+    .coach-bubble.bot {
+      align-self: flex-start;
+      background: var(--card-2);
+      border: 1px solid var(--border);
+    }
+    .coach-input-row {
+      padding: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+      background: var(--card);
+    }
+    .coach-input-row input {
+      flex: 1;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+    }
+
+    /* Drag & Drop Save Overlay */
+    .drop-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 300;
+      background: rgba(9, 11, 18, 0.86);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    .drop-overlay.show { display: flex; }
+    .drop-box {
+      padding: 36px 48px;
+      border-radius: 18px;
+      border: 2px dashed var(--cyan);
+      background: var(--card);
+      text-align: center;
+      box-shadow: 0 24px 64px rgba(0,0,0,0.65);
+    }
+
+    /* Modes densité, animations réduites & Streamer */
+    body.density-compact .card { padding: 12px; }
+    body.density-compact .row-card { padding: 9px 11px; }
+    body.density-comfort .card { padding: 22px; }
+    body.density-comfort .row-card { padding: 16px 18px; }
+    body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::after {
+      transition: none !important;
+      animation: none !important;
+    }
+    body.streamer-mode .private-blur {
+      filter: blur(6px);
+      user-select: none;
+    }
+    body.streamer-mode .private-blur:hover { filter: blur(1px); }
+
+    /* First-Launch Setup Wizard */
+    .wiz-stepper {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .wiz-step {
+      padding: 8px 6px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--muted);
+      font-weight: 700;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .wiz-step.active {
+      border-color: var(--cyan);
+      color: var(--text);
+      background: rgba(56, 232, 255, 0.14);
+    }
+    .wiz-step.done {
+      border-color: rgba(34, 197, 94, 0.5);
+      color: #86efac;
+    }
+    .wiz-lang-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 10px;
+    }
+    .wiz-lang-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 16px 12px;
+      border-radius: 13px;
+      border: 1px solid var(--border-strong);
+      background: var(--card-2);
+      color: var(--text);
+      cursor: pointer;
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+    .wiz-lang-card:hover { transform: translateY(-2px); border-color: var(--cyan); }
+    .wiz-lang-card.active {
+      border-color: var(--pink);
+      background: linear-gradient(135deg, rgba(255, 95, 135, 0.22), rgba(56, 232, 255, 0.14));
+      box-shadow: 0 0 0 1px var(--pink);
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">VI</div>
+      <div>
+        <h1>LeonidaTracker — Suivi 100 % & Platine</h1>
+        <small id="top-sub">Chargement de ta sauvegarde PS5…</small>
+      </div>
+      <span class="readonly-pill">🔒 Lecture seule</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn" id="cmd-top-btn" title="Recherche globale partout (Ctrl+K)">🔎 Ctrl+K</button>
+      <button class="btn" id="coach-top-btn" title="Ouvrir le Coach IA Leonida (local + Ollama)">🤖 Coach IA</button>
+      <button class="btn" id="timer-top-btn" title="Chronomètre avec préréglages pour les défis chronométrés">⏱️ Chrono</button>
+      <button class="btn" id="share-top-btn" title="Générer une carte PNG partageable (sans ID privé)">📸 Carte PNG</button>
+      <button class="btn" id="compare-top-btn" title="Comparer 2 sauvegardes entre elles">⚖️ Comparer</button>
+      <button class="btn btn-primary" id="ps5-top-btn" title="Récupérer une nouvelle sauvegarde depuis ta PS5">📡 Synchro PS5</button>
+      <select id="save-select" title="Choisir une sauvegarde déchiffrée"></select>
+      <button class="btn" id="refresh-btn" title="Actualiser les sauvegardes">↻</button>
+      <select id="lang-select" title="Langue / Language" style="padding:7px 8px;font-weight:700;">
+        <option value="fr">🇫🇷 FR</option>
+        <option value="en">🇬🇧 EN</option>
+        <option value="es">🇪🇸 ES</option>
+        <option value="de">🇩🇪 DE</option>
+        <option value="it">🇮🇹 IT</option>
+        <option value="pt">🇵🇹 PT</option>
+        <option value="tr">🇹🇷 TR</option>
+      </select>
+      <button class="btn" id="settings-top-btn" title="Options & Paramètres (thèmes, carte, IA Ollama, pare-feu…)">⚙️ Options</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="app" class="loading">Analyse de ta sauvegarde GTA VI en cours…</div>
+  </main>
+
+  <script src="/i18n.js"></script>
+  <script src="/settings.js"></script>
+  <script src="/map.js"></script>
+  <script src="/ps5sync.js"></script>
+  <script src="/tools.js"></script>
+  <script src="/coach.js"></script>
+  <script src="/wizard.js"></script>
+  <script>
+    const TROPHY_STORE_KEY = 'gta6-tracker-trophies-v1';
+    const MANUAL_TROPHIES = new Set();
+    try {
+      const savedTr = JSON.parse(localStorage.getItem(TROPHY_STORE_KEY) || '[]');
+      if (Array.isArray(savedTr)) savedTr.forEach(id => MANUAL_TROPHIES.add(id));
+    } catch (_) {}
+    function saveManualTrophies() {
+      try { localStorage.setItem(TROPHY_STORE_KEY, JSON.stringify([...MANUAL_TROPHIES])); } catch (_) {}
+    }
+
+    const _initCfg = window.LeonidaSettings ? window.LeonidaSettings.get() : {};
+    const STATE = {
+      saves: [],
+      selectedIndex: 0,
+      report: null,
+      history: null,
+      tab: _initCfg.defaultTab || 'checklist',
+      filter: _initCfg.defaultFilter || 'todo',     // 'todo' | 'all' | 'done'
+      search: '',
+      smFilter: 'offered', // 'offered' | 'not_offered' | 'done' | 'all' | 'missed'
+      smNamedOnly: true,
+      compGroup: 'animals',
+      trophyGrade: 'all',
+      trophyCat: 'all',
+      vehFilter: 'all',    // 'all' | 'lucia' | 'jason' | 'shared'
+      planMode: _initCfg.planSortMode || 'pct',     // 'pct' | 'easy_challenges' | 'quick_wins'
+      exploreNoSave: false,
+    };
+
+    const $ = (sel) => document.querySelector(sel);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    const fmtNum = (n) => (n == null ? '—' : Number(n).toLocaleString('fr-FR'));
+    const fmtMoney = (n) => (n == null ? '—' : '$' + Number(n).toLocaleString('fr-FR'));
+    const fmtPct = (n) => (n == null ? '0 %' : Number(n).toFixed(2).replace('.', ',') + ' %');
+
+    async function loadSaves(selectNewest = false) {
+      const res = await fetch('/api/saves');
+      const data = await res.json();
+      STATE.saves = data.saves || [];
+      if (selectNewest) STATE.selectedIndex = 0;
+      const sel = $('#save-select');
+      if (!STATE.saves.length) {
+        sel.innerHTML = '<option>Aucune save déchiffrée</option>';
+        $('#top-sub').textContent = 'Prêt • Synchronise ta PS5, importe une save, ou explore la Carte de Leonida';
+        if (STATE.exploreNoSave) {
+          renderNoSaveMapView();
+          return;
+        }
+        STATE.tab = 'ps5';
+        $('#app').innerHTML = `
+          <div class="card" style="margin-bottom:14px;background:linear-gradient(135deg, rgba(255,95,135,0.12), rgba(56,232,255,0.08) 55%, var(--card));">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;">
+              <div>
+                <h2 style="margin:0 0 6px;font-size:20px;">🌴 Bienvenue sur LeonidaTracker !</h2>
+                <p style="margin:0;color:var(--muted);font-size:13.5px;">Suivi 100 % & Platine GTA VI en <b>lecture seule</b>. Suis ces 4 étapes simples pour ta 1re synchro PS5, ou explore directement la carte :</p>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-primary" id="welcome-open-map">🗺️ Explorer la Carte sans save</button>
+                <button class="btn" id="welcome-import-save">📥 Importer une save (memory.dat)</button>
+                <button class="btn" id="welcome-open-settings">⚙️ Options</button>
+              </div>
+            </div>
+            <div class="grid-4" style="margin-top:14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;">
+              <div class="row-card"><div class="row-title">1️⃣ Pare-feu Windows</div><div class="row-orig">Clique sur <b>🛡️ Configurer pare-feu</b> ci-dessous pour autoriser la PS5 sur ton réseau local.</div></div>
+              <div class="row-card"><div class="row-title">2️⃣ Compte GarlicSaves</div><div class="row-orig">Connecte GarlicSaves en 1 clic pour déchiffrer la couche PS5 (100 % lecture seule).</div></div>
+              <div class="row-card"><div class="row-title">3️⃣ Appairer la PS5</div><div class="row-orig">Détecte ta PS5 allumée sur le même Wi-Fi/Ethernet et suis l'appairage dans Transfert de données.</div></div>
+              <div class="row-card"><div class="row-title">4️⃣ Bouton Power (1 s)</div><div class="row-orig">Lance la copie et appuie <b>1 seconde</b> sur le bouton Power de la PS5 quand demandé.</div></div>
+            </div>
+          </div>
+          <div id="ps5-host"></div>
+        `;
+        $('#welcome-open-map').onclick = () => { STATE.exploreNoSave = true; renderNoSaveMapView(); };
+        $('#welcome-import-save').onclick = () => window.TrackerTools.promptImportSave();
+        $('#welcome-open-settings').onclick = () => window.LeonidaSettings.open();
+        window.PS5Sync.mount(document.getElementById('ps5-host'));
+        window.LeonidaWizard?.maybeAutoOpen(false);
+        return;
+      }
+      STATE.exploreNoSave = false;
+      sel.innerHTML = STATE.saves.map((s, i) => {
+        const tag = s.isAutosave ? 'Sauvegarde auto' : s.slot;
+        const pct = s.overall != null ? ` (${String(s.overall).replace('.', ',')} %)` : '';
+        return `<option value="${i}">${esc(s.subtitle || tag)}${pct} — ${esc(s.mtimeIso)}</option>`;
+      }).join('');
+      sel.value = String(STATE.selectedIndex);
+      await loadReport(STATE.selectedIndex);
+    }
+    window.reloadTrackerSaves = (selectNewest) => loadSaves(selectNewest);
+
+    async function loadHistory() {
+      try {
+        const res = await fetch('/api/history');
+        if (res.ok) STATE.history = await res.json();
+      } catch (_) {}
+    }
+
+    async function loadReport(idx) {
+      $('#app').innerHTML = '<div class="loading">Lecture de ta sauvegarde en cours…</div>';
+      const res = await fetch('/api/report?index=' + encodeURIComponent(idx));
+      const data = await res.json();
+      if (!res.ok) {
+        $('#app').innerHTML = `<div class="empty"><h3>Erreur</h3><p>${esc(data.error)}</p></div>`;
+        return;
+      }
+      STATE.report = data;
+      await loadHistory();
+      const m = data.meta || {};
+      $('#top-sub').textContent = `${m.subtitle || m.slot} • Chapitre ${m.chapter ?? '?'} • Mis à jour ${data.generatedAt}`;
+      render();
+    }
+
+    function computeRemainingText(ln) {
+      if (ln.done) return 'Terminé !';
+      if (ln.unit === 'percent') {
+        const left = Math.max(0, 100 - (ln.shown || 0));
+        return `Il reste ${left.toFixed(1).replace('.', ',')} %`;
+      }
+      if (ln.of != null && ln.value != null) {
+        const left = Math.max(0, ln.of - ln.value);
+        if (ln.unit === 'dollars') return `Il manque ${fmtMoney(left)}`;
+        return `Il en reste ${fmtNum(left)}`;
+      }
+      const leftPct = Math.max(0, 100 - (ln.percent || 0));
+      return `Reste ~${leftPct.toFixed(0)} %`;
+    }
+
+    function formatProgressValue(ln) {
+      if (ln.unit === 'percent') return `${(ln.shown ?? ln.percent ?? 0).toFixed(1).replace('.', ',')} %`;
+      if (ln.unit === 'dollars') return `${fmtMoney(ln.value)} / ${fmtMoney(ln.of)}`;
+      if (ln.of != null) return `${fmtNum(ln.value ?? ln.shown)} / ${fmtNum(ln.of)}`;
+      return `${(ln.percent ?? 0).toFixed(1).replace('.', ',')} %`;
+    }
+
+    function renderHero(r) {
+      const pct = Number(r.meta.overallStored || 0);
+      const circ = 2 * Math.PI * 66;
+      const offset = circ * (1 - Math.min(100, Math.max(0, pct)) / 100);
+      const lines = r.checklist?.lines || [];
+      const doneLines = lines.filter(l => l.done).length;
+
+      const ch = r.challenges || {};
+      const smCounts = r.sidemissions?.count || {};
+      const gangCk = r.gangs?.checklist || {};
+      const stunts = r.stunts || {};
+      const tr = r.trophies?.trophies || [];
+      const trDone = tr.filter(t => t.state === 'done' || MANUAL_TROPHIES.has(t.id)).length;
+
+      // Top remaining weight categories for 100%
+      const topNext = lines
+        .filter(l => !l.done)
+        .map(l => ({
+          ...l,
+          gainLeft: (l.weight || 1) * (1 - Math.min(100, l.percent || 0) / 100)
+        }))
+        .sort((a, b) => b.gainLeft - a.gainLeft)
+        .slice(0, 6);
+
+      return `
+        <section class="hero">
+          <div class="card ring-card">
+            <div class="ring-wrap">
+              <svg viewBox="0 0 158 158">
+                <defs>
+                  <linearGradient id="g-ring" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#ff5f87" />
+                    <stop offset="55%" stop-color="#ff9a5a" />
+                    <stop offset="100%" stop-color="#38e8ff" />
+                  </linearGradient>
+                </defs>
+                <circle cx="79" cy="79" r="66" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="12" />
+                <circle cx="79" cy="79" r="66" fill="none" stroke="url(#g-ring)" stroke-width="12"
+                        stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="${offset}" />
+              </svg>
+              <div class="ring-center">
+                <div class="ring-pct">${pct.toFixed(2).replace('.', ',')}%</div>
+                <div class="ring-sub">Complétion 100 %</div>
+              </div>
+            </div>
+            <div class="save-meta">
+              <b>${doneLines} / ${lines.length}</b> catégories à 100 %<br/>
+              Il te manque <b>${(100 - pct).toFixed(2).replace('.', ',')} %</b>
+              ${r.meta.totalMoney != null ? `<div style="margin-top:8px;font-size:12px;color:#86efac;">💰 Total : <b>${fmtMoney(r.meta.totalMoney)}</b></div>` : ''}
+            </div>
+          </div>
+
+          <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;">
+            <div class="kpi-grid">
+              <div class="kpi" data-jump="checklist">
+                <div class="kpi-label"><span>🎯 Checklist 100 %</span><span>${lines.length - doneLines} restantes</span></div>
+                <div class="kpi-val">${doneLines} / ${lines.length}</div>
+                <div class="bar"><div class="bar-fill" style="width:${(doneLines/Math.max(1,lines.length))*100}%"></div></div>
+              </div>
+              <div class="kpi" data-jump="challenges">
+                <div class="kpi-label"><span>🏆 Défis</span><span>70 requis</span></div>
+                <div class="kpi-val">${ch.done ?? 0} / ${ch.of ?? 80}</div>
+                <div class="bar"><div class="bar-fill" style="width:${Math.min(100, ((ch.done||0)/70)*100)}%"></div></div>
+              </div>
+              <div class="kpi" data-jump="missions">
+                <div class="kpi-label"><span>📋 Missions annexes</span><span>${smCounts.offered ?? 0} dispo</span></div>
+                <div class="kpi-val">${smCounts.done ?? 0} / ${r.sidemissions?.of ?? 0}</div>
+                <div class="kpi-foot">${smCounts.not_offered ?? 0} non débloquées • ${(r.missedEvents||[]).filter(e=>e.state==='missed').length} manqués</div>
+              </div>
+              <div class="kpi" data-jump="crime">
+                <div class="kpi-label"><span>🔫 Opérations gangs</span><span>Poids 3 %</span></div>
+                <div class="kpi-val">${gangCk.value ?? 0} / ${gangCk.of ?? 39}</div>
+                <div class="bar"><div class="bar-fill" style="width:${gangCk.percent ?? 0}%"></div></div>
+              </div>
+              <div class="kpi" data-jump="activities">
+                <div class="kpi-label"><span>🎮 Cascades uniques</span><span>300 requis</span></div>
+                <div class="kpi-val">${stunts.uniqueTotal ?? 0} / ${stunts.for100 ?? 300}</div>
+                <div class="bar"><div class="bar-fill" style="width:${Math.min(100, ((stunts.uniqueTotal||0)/(stunts.for100||300))*100)}%"></div></div>
+              </div>
+              <div class="kpi" data-jump="trophies">
+                <div class="kpi-label"><span>🏅 Route du Platine</span><span>${Math.max(0, tr.length - trDone)} restants</span></div>
+                <div class="kpi-val">${trDone} / ${tr.length || 55}</div>
+                <div class="bar"><div class="bar-fill" style="width:${(trDone/Math.max(1,tr.length||55))*100}%"></div></div>
+              </div>
+            </div>
+
+            <div class="wallet-bar">
+              ${(r.meta.balances || []).map(b => `<span class="wallet-pill"><span>${esc(b.label)} :</span> <b>${fmtMoney(b.value)}</b></span>`).join('')}
+              ${r.player?.relationship?.value != null ? `<span class="wallet-pill"><span>❤️ Relation Lucia & Jason :</span> <b style="color:#fda4af">${r.player.relationship.value}%</b></span>` : ''}
+              ${r.playerPosition?.area ? `<span class="wallet-pill" style="cursor:pointer;" data-jump="map"><span>📍 Position :</span> <b style="color:var(--cyan)">${esc(r.playerPosition.area)}</b></span>` : ''}
+            </div>
+
+            <div class="next-box">
+              <div class="next-box-title">⚡ Ce qui rapporte le plus de % maintenant (clique pour voir sur la carte)</div>
+              <div class="next-chips">
+                ${topNext.length ? topNext.map(l => `
+                  <span class="next-chip ${l.mapCat ? 'clickable' : ''}" ${l.mapCat ? `data-openmap="${esc(l.mapCat)}"` : ''}>
+                    <span>${esc(l.labelFr)}</span>
+                    <b>+${l.gainLeft.toFixed(2).replace('.', ',')}%</b>
+                    <span style="color:var(--muted)">(${esc(formatProgressValue(l))})</span>
+                    ${l.mapCat ? '<span>📍</span>' : ''}
+                  </span>
+                `).join('') : '<span class="badge b-done">🎉 100 % atteint !</span>'}
+              </div>
+            </div>
+          </div>
+        </section>
+      `;
+    }
+
+    function renderChecklist(r) {
+      const q = STATE.search.trim().toLowerCase();
+      const lines = (r.checklist?.lines || []).filter(l => {
+        if (STATE.filter === 'todo' && l.done) return false;
+        if (STATE.filter === 'done' && !l.done) return false;
+        if (q && !(l.labelFr.toLowerCase().includes(q) || l.label.toLowerCase().includes(q))) return false;
+        return true;
+      });
+
+      if (!lines.length) {
+        return `<div class="empty">Aucune catégorie trouvée avec ce filtre.</div>`;
+      }
+
+      const sections = ['Histoire & Tâches', 'Exploration & Activités', 'Découvertes & Compendium'];
+      return sections.map(sec => {
+        const items = lines.filter(l => l.sectionFr === sec);
+        if (!items.length) return '';
+        const secDone = items.filter(l => l.done).length;
+        return `
+          <div class="sec-title">
+            <span>${esc(sec)}</span>
+            <span class="badge b-muted">${secDone} / ${items.length} affichées terminées</span>
+          </div>
+          <div class="grid-2">
+            ${items.map(l => {
+              const p = Math.min(100, Math.max(0, Number(l.percent || 0)));
+              const badge = l.done
+                ? '<span class="badge b-done">✅ Terminé</span>'
+                : (p > 0 ? `<span class="badge b-prog">🔄 ${p.toFixed(0)} %</span>` : '<span class="badge b-todo">❌ Pas commencé</span>');
+              return `
+                <div class="row-card ${l.done ? 'is-done' : ''}">
+                  <div class="row-top">
+                    <div>
+                      <div class="row-title">${esc(l.labelFr)}</div>
+                      <div class="row-orig">${esc(l.label)} • Poids : ${l.weight}%</div>
+                    </div>
+                    ${badge}
+                  </div>
+                  <div class="bar"><div class="bar-fill ${l.done ? 'done' : ''}" style="width:${p}%"></div></div>
+                  <div class="row-meta">
+                    <span><b>${esc(formatProgressValue(l))}</b></span>
+                    <span>${esc(computeRemainingText(l))}</span>
+                  </div>
+                  ${l.mapCat ? `<div><button class="map-link-btn" data-openmap="${esc(l.mapCat)}">📍 Voir sur la carte de Leonida</button></div>` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderChallenges(r) {
+      const ch = r.challenges || {};
+      const cats = ch.categories || [];
+      const q = STATE.search.trim().toLowerCase();
+
+      const header = `
+        <div class="stat-row">
+          <div class="mini-stat"><small>Défis terminés</small><b>${ch.done ?? 0} / ${ch.of ?? 80}</b></div>
+          <div class="mini-stat"><small>Requis pour le 100 %</small><b>70 défis</b></div>
+          <div class="mini-stat"><small>Restants pour le 100 %</small><b>${Math.max(0, 70 - (ch.done || 0))}</b></div>
+        </div>
+        <div class="tip-box" style="margin-bottom:14px;">
+          <b>💡 Astuce 100 % :</b> Seuls <b>70 défis sur 80</b> sont requis pour le 100 % ! Tu peux donc ignorer les 10 défis les plus pénibles ou aléatoires (ex. <i>Casse à la 8</i>, <i>Double trou en un</i>, <i>Atterrissage sur un train</i>, <i>Saut sur un train</i>, <i>Pro du basket 100/100</i>) et faire les plus rapides ci-dessous.
+        </div>
+      `;
+
+      const blocks = cats.map(cat => {
+        const list = (cat.challenges || []).filter(item => {
+          if (STATE.filter === 'todo' && item.done) return false;
+          if (STATE.filter === 'done' && !item.done) return false;
+          if (q) {
+            const hay = `${cat.label} ${item.titleFr || ''} ${item.title || ''} ${item.objectiveFr || ''} ${item.tipFr || ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+        if (!list.length) return '';
+        const p = Math.round(((cat.done || 0) / Math.max(1, cat.of || 10)) * 100);
+        const rewards = (cat.rewards || []).length ? `Récompenses : ${cat.rewards.join(', ')}` : '';
+        return `
+          <details class="acc" open>
+            <summary>
+              <div>
+                <span>${esc(cat.labelFr || cat.label)}</span>
+                ${rewards ? `<div class="row-orig">${esc(rewards)}</div>` : ''}
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;min-width:170px;">
+                <div class="bar" style="width:90px;"><div class="bar-fill ${cat.done >= cat.of ? 'done' : ''}" style="width:${p}%"></div></div>
+                <span class="badge ${cat.done >= cat.of ? 'b-done' : 'b-prog'}">${cat.done}/${cat.of}</span>
+              </div>
+            </summary>
+            <div class="acc-body">
+              <div class="challenge-grid">
+                ${list.map(item => `
+                  <div class="challenge-card ${item.done ? 'done' : ''}">
+                    <div>
+                      <div class="row-top">
+                        <div>
+                          <div class="row-title">#${item.n} — ${esc(item.titleFr || item.title || 'Défi ' + item.n)}</div>
+                          ${item.titleEn ? `<div class="row-orig">${esc(item.titleEn)}</div>` : ''}
+                        </div>
+                        <span class="badge ${item.done ? 'b-done' : 'b-todo'}">${item.done ? '✅ Fait' : '❌ À faire'}</span>
+                      </div>
+                      ${item.objectiveFr || item.description ? `<div class="item-desc" style="margin-top:6px;color:var(--text);"><b>Objectif :</b> ${esc(item.objectiveFr || item.description)}</div>` : ''}
+                      ${item.tipFr ? `<div class="tip-box"><b>💡 Comment faire :</b> ${esc(item.tipFr)}</div>` : ''}
+                    </div>
+                    ${item.mapCat ? `<div><button class="map-link-btn" data-openmap="${esc(item.mapCat)}">📍 Voir les lieux sur la carte</button></div>` : ''}
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </details>
+        `;
+      }).join('');
+
+      return header + (blocks || '<div class="empty">Aucun défi trouvé avec ce filtre.</div>');
+    }
+
+    function renderMissions(r) {
+      const sm = r.sidemissions || {};
+      const counts = sm.count || {};
+      const missed = r.missedEvents || [];
+      const q = STATE.search.trim().toLowerCase();
+
+      const subTabs = `
+        <div class="sub-tabs">
+          <button class="pill ${STATE.smFilter==='offered'?'active':''}" data-sm="offered">🟡 Disponibles maintenant (${counts.offered ?? 0})</button>
+          <button class="pill ${STATE.smFilter==='not_offered'?'active':''}" data-sm="not_offered">🔒 Pas encore débloquées (${counts.not_offered ?? 0})</button>
+          <button class="pill ${STATE.smFilter==='done'?'active':''}" data-sm="done">✅ Terminées (${counts.done ?? 0})</button>
+          <button class="pill ${STATE.smFilter==='all'?'active':''}" data-sm="all">Toutes (${(sm.tasks||[]).length})</button>
+          <button class="pill ${STATE.smFilter==='missed'?'active':''}" data-sm="missed">⚠️ Événements manqués (${missed.filter(e=>e.state==='missed').length}/${missed.length})</button>
+        </div>
+      `;
+
+      if (STATE.smFilter === 'missed') {
+        const list = missed.filter(e => !q || `${e.name||''} ${e.label||''}`.toLowerCase().includes(q));
+        return subTabs + (list.length ? `
+          <div class="grid-2">
+            ${list.map(e => `
+              <div class="row-card ${e.state !== 'missed' ? 'is-done' : ''}">
+                <div class="row-top">
+                  <div>
+                    <div class="row-title">${esc(e.name || e.label || e.key)}</div>
+                    <div class="row-orig">Type : ${esc(e.kind || 'événement')} ${e.chapterWindow ? '• Fenêtre chapitre ' + e.chapterWindow : ''}</div>
+                  </div>
+                  <span class="badge ${e.state === 'missed' ? 'b-todo' : 'b-done'}">${e.state === 'missed' ? 'Manqué' : esc(e.state)}</span>
+                </div>
+              </div>
+            `).join('')}
+          </div>` : '<div class="empty">Aucun événement trouvé.</div>');
+      }
+
+      const rawList = (sm.tasks || []).filter(t => {
+        if (STATE.smFilter !== 'all' && t.state !== STATE.smFilter) return false;
+        if (q && !(t.title || t.id || '').toLowerCase().includes(q)) return false;
+        return true;
+      });
+      const namedCount = rawList.filter(t => t.title).length;
+      const unnamedCount = rawList.length - namedCount;
+      const list = STATE.smNamedOnly ? rawList.filter(t => t.title) : rawList;
+      // Sort named missions first
+      list.sort((a, b) => (b.title ? 1 : 0) - (a.title ? 1 : 0) || (a.chapter || 99) - (b.chapter || 99));
+
+      const stateLabels = {
+        done: ['b-done', '✅ Terminée'],
+        offered: ['b-prog', '🟡 Disponible'],
+        not_offered: ['b-muted', '🔒 Non offerte'],
+        withdrawn: ['b-todo', '⛔ Expirée'],
+      };
+
+      return subTabs + `
+        <div class="stat-row" style="align-items:center;">
+          <div class="mini-stat"><small>Chapitre actuel</small><b>Chapitre ${sm.chapter ?? '?'}</b></div>
+          <div class="mini-stat"><small>Tâches comptées (100 %)</small><b>${sm.counter ?? 0} / 100 requis</b></div>
+          <div class="mini-stat"><small>Missions nommées</small><b>${namedCount}</b> <span style="font-size:12px;color:var(--muted)">(+ ${unnamedCount} objectifs ambiants)</span></div>
+          <label class="pill ${STATE.smNamedOnly ? 'active' : ''}" style="display:inline-flex;align-items:center;gap:7px;cursor:pointer;margin-left:auto;">
+            <input type="checkbox" id="sm-named-only" ${STATE.smNamedOnly ? 'checked' : ''} />
+            <span>Masquer objectifs ambiants sans nom</span>
+          </label>
+        </div>
+        ${list.length ? `
+          <div class="item-list">
+            ${list.map(t => {
+              const [cls, lbl] = stateLabels[t.state] || ['b-muted', t.state];
+              return `
+                <div class="item-pill ${t.state === 'done' ? 'done' : ''}">
+                  <div>
+                    <div><b>${esc(t.title || 'Objectif ambiant (' + t.id + ')')}</b></div>
+                    <div class="item-desc">${t.kind === 'mission' ? 'Mission annexe' : 'Objectif'} ${t.chapter ? '• Chap. ' + t.chapter : ''}</div>
+                  </div>
+                  <span class="badge ${cls}">${lbl}</span>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : '<div class="empty">Aucune mission nommée dans cette catégorie (décoche « Masquer objectifs ambiants » pour voir les objectifs cachés).</div>'}
+      `;
+    }
+
+    function renderCrime(r) {
+      const robLines = r.robberies?.lines || [];
+      const gangCk = r.gangs?.checklist || {};
+      const gangAll = r.gangs?.allGangs || {};
+      const gangList = r.gangs?.gangs || [];
+      const gangLocs = r.gangs?.locations || [];
+      const fenceLines = r.fencing?.lines || [];
+
+      const locByKey = {};
+      for (const loc of gangLocs) {
+        if (loc.id) locByKey[loc.id] = loc;
+        if (loc.key) locByKey[loc.key] = loc;
+        if (loc.name) locByKey[loc.name] = loc;
+      }
+
+      return `
+        <div class="sec-title"><span>🏦 Braquages & Coffres-forts</span></div>
+        <div class="grid-3">
+          ${robLines.map(l => {
+            const p = Math.min(100, Number(l.percent || 0));
+            return `
+              <div class="row-card ${l.done ? 'is-done' : ''}">
+                <div class="row-top">
+                  <div class="row-title">${esc(l.labelFr || l.label)}</div>
+                  <span class="badge ${l.done ? 'b-done' : 'b-prog'}">${l.value}/${l.of}</span>
+                </div>
+                <div class="bar"><div class="bar-fill ${l.done ? 'done' : ''}" style="width:${p}%"></div></div>
+                <div class="row-meta"><span>${p.toFixed(0)} %</span><span>${l.done ? 'Complet' : 'Il en reste ' + Math.max(0, l.of - l.value)}</span></div>
+                ${l.mapCat ? `<div><button class="map-link-btn" data-openmap="${esc(l.mapCat)}">📍 Voir sur la carte</button></div>` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="sec-title">
+          <span>💀 Opérations de gangs (${gangCk.value ?? 0} / ${gangCk.of ?? 39})</span>
+          <button class="map-link-btn" style="margin:0;" data-openmap="operations">📍 Voir les 40 planques sur la carte</button>
+        </div>
+        <div class="stat-row">
+          <div class="mini-stat"><small>Nettoyées</small><b>${gangAll.cleared ?? 0} / 39</b></div>
+          <div class="mini-stat"><small>Découvertes</small><b>${gangAll.discovered ?? 0}</b></div>
+          <div class="mini-stat"><small>Membres éliminés</small><b>${fmtNum(gangAll.membersKilled)}</b></div>
+          <div class="mini-stat"><small>Butin volé</small><b>${fmtMoney(gangAll.goodsStolen)}</b></div>
+        </div>
+        <div class="grid-2">
+          ${gangList.map(g => {
+            const locs = g.locations || [];
+            return `
+              <div class="row-card">
+                <div class="row-top">
+                  <div class="row-title">${esc(g.name || g.key)}</div>
+                  <span class="badge b-info">${locs.length} lieux</span>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                  ${locs.map(locName => {
+                    const info = locByKey[locName] || {};
+                    const cleared = info.cleared || info.done;
+                    const clean = String(locName).replace(/^(compound|front)/i, '').replace(/([a-z])([A-Z])/g, '$1 $2');
+                    return `<span class="badge ${cleared ? 'b-done' : 'b-muted'}">${cleared ? '✅' : '•'} ${esc(info.label || clean)}</span>`;
+                  }).join('')}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="sec-title"><span>💰 Recel & Blanchiment (Fencing)</span></div>
+        <div class="grid-2">
+          ${fenceLines.map(f => {
+            const p = Math.min(100, Number(f.percent || 0));
+            const byChar = f.byCharacter || {};
+            return `
+              <div class="row-card ${f.done ? 'is-done' : ''}">
+                <div class="row-top">
+                  <div class="row-title">${esc(f.labelFr || f.label)}</div>
+                  <span class="badge ${f.done ? 'b-done' : 'b-prog'}">${f.done ? '✅ Objectif atteint' : 'Reste ' + fmtMoney(f.missing)}</span>
+                </div>
+                <div class="bar"><div class="bar-fill ${f.done ? 'done' : ''}" style="width:${p}%"></div></div>
+                <div class="row-meta">
+                  <span><b>${fmtMoney(f.value)}</b> / ${fmtMoney(f.of)}</span>
+                  <span>Lucia : ${fmtMoney(byChar.lucia || 0)} • Jason : ${fmtMoney(byChar.jason || 0)}</span>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    function renderActivities(r) {
+      const stunts = r.stunts || {};
+      const act = r.activities || {};
+      const gyms = act.gyms || [];
+      const hoops = act.hoops || {};
+      const act2 = act.lines || [];
+      const q = STATE.search.trim().toLowerCase();
+
+      const med = act.meditation || {};
+      const medSpots = med.spots || [];
+      const medDone = medSpots.filter(s => s.done).length;
+      const hoopsByCounty = hoops.byCounty || {};
+
+      return `
+        <div class="sec-title"><span>🚀 Cascades uniques (${stunts.uniqueTotal ?? 0} / ${stunts.for100 ?? 300} pour le 100 %)</span></div>
+        <div class="grid-3">
+          ${(stunts.groups || []).map(g => {
+            const p = Math.min(100, ((g.done || 0) / Math.max(1, g.gameTotal || g.count || 1)) * 100);
+            return `
+              <div class="row-card">
+                <div class="row-top">
+                  <div class="row-title">${esc(g.labelFr)}</div>
+                  <span class="badge b-info">${g.done} / ${g.gameTotal || g.count}</span>
+                </div>
+                <div class="bar"><div class="bar-fill" style="width:${p}%"></div></div>
+                <div class="row-meta"><span>${p.toFixed(1).replace('.', ',')} %</span><span>Il en reste ${Math.max(0, (g.gameTotal||g.count) - g.done)}</span></div>
+                ${g.mapCat ? `<div><button class="map-link-btn" data-openmap="${esc(g.mapCat)}">📍 Voir sur la carte</button></div>` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="sec-title">
+          <span>🏀 Paniers de basket (${hoops.scored ?? 0} / 90 requis — ${hoops.total ?? 100} sur la carte)</span>
+          <button class="map-link-btn" style="margin:0;" data-openmap="hoops">📍 Voir les paniers sur la carte</button>
+        </div>
+        <div class="stat-row">
+          ${Object.entries(hoopsByCounty).map(([county, st]) => `
+            <div class="mini-stat" style="${st.scored > 0 ? 'border-color:rgba(34,197,94,0.35);' : ''}">
+              <small>${esc(county)} ${st.scored > 0 ? '✅' : ''}</small>
+              <b>${st.scored} / ${st.total}</b>
+            </div>
+          `).join('')}
+        </div>
+
+        <div class="sec-title">
+          <span>🧘 Spots de méditation (${medDone} / ${medSpots.length || 15})</span>
+          <button class="map-link-btn" style="margin:0;" data-openmap="meditations">📍 Voir sur la carte</button>
+        </div>
+        <div class="row-card ${medDone >= 15 ? 'is-done' : ''}" style="margin-bottom:14px;">
+          <div class="row-top">
+            <div class="row-title">Spots de méditation complétés</div>
+            <span class="badge ${medDone >= 15 ? 'b-done' : 'b-prog'}">${medDone} / ${medSpots.length || 15}</span>
+          </div>
+          <div class="bar"><div class="bar-fill ${medDone >= 15 ? 'done' : ''}" style="width:${Math.min(100, (medDone / Math.max(1, medSpots.length || 15)) * 100)}%"></div></div>
+          <div class="row-meta"><span>${medDone >= 15 ? 'Complet !' : 'Il en reste ' + Math.max(0, (medSpots.length || 15) - medDone)}</span><span>Requis : 15 pour le 100 %</span></div>
+        </div>
+
+        <div class="sec-title">
+          <span>🏋️ Salles de sport (Gyms)</span>
+          <button class="map-link-btn" style="margin:0;" data-openmap="gyms">📍 Voir sur la carte</button>
+        </div>
+        <div class="grid-3">
+          ${gyms.map(g => `
+            <div class="row-card ${g.owned ? 'is-done' : ''}">
+              <div class="row-top">
+                <div>
+                  <div class="row-title">${esc(g.label)}</div>
+                  <div class="row-orig">${esc(g.area || '')}</div>
+                </div>
+                <span class="badge ${g.owned ? 'b-done' : 'b-todo'}">${g.owned ? '✅ Abonné' : '❌ Non visitée'}</span>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+
+        <div class="sec-title"><span>🕹️ Jeux d’arcade, Courses, Stands de tir, Drones, Billard & Mini-golf</span></div>
+        ${act2.map(line => {
+          const items = (line.items || []).filter(it => {
+            const isDone = Boolean(it.completed || it.won || it.gold || it.done || (line.key === 'videogames' && it.started));
+            if (STATE.filter === 'todo' && isDone) return false;
+            if (STATE.filter === 'done' && !isDone) return false;
+            if (q && !(it.label || it.id || '').toLowerCase().includes(q)) return false;
+            return true;
+          });
+          const p = Math.min(100, ((line.done || 0) / Math.max(1, line.of || line.itemsTotal || 1)) * 100);
+          return `
+            <details class="acc" ${line.key === 'videogames' || line.key === 'minigolf' || line.key === 'pool' ? 'open' : ''}>
+              <summary>
+                <span>${esc(line.labelFr)}</span>
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <div class="bar" style="width:90px;"><div class="bar-fill ${p>=100?'done':''}" style="width:${p}%"></div></div>
+                  <span class="badge ${p>=100?'b-done':'b-prog'}">${line.done} / ${line.of || line.itemsTotal}</span>
+                </div>
+              </summary>
+              <div class="acc-body">
+                ${line.mapCat ? `<div style="margin-top:10px;"><button class="map-link-btn" style="margin:0;" data-openmap="${esc(line.mapCat)}">📍 Voir les lieux sur la carte</button></div>` : ''}
+                ${items.length ? `
+                  <div class="item-list">
+                    ${items.map(it => {
+                      const isDone = Boolean(it.completed || it.won || it.gold || it.done || (line.key === 'videogames' && it.started));
+                      return `
+                        <div class="item-pill ${isDone ? 'done' : ''}">
+                          <div><b>${esc(it.label || it.name || it.id)}</b></div>
+                          <span class="badge ${isDone ? 'b-done' : 'b-todo'}">${isDone ? '✅ Fait' : '❌ À faire'}</span>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : '<div class="item-desc" style="margin-top:10px;">Aucun élément détaillé à afficher pour ce filtre.</div>'}
+              </div>
+            </details>
+          `;
+        }).join('')}
+      `;
+    }
+
+    function renderCollectibles(r) {
+      const cols = r.collectibles || [];
+      const comps = r.compendium || [];
+      const q = STATE.search.trim().toLowerCase();
+
+      const activeGroup = comps.find(c => c.group === STATE.compGroup) || comps[0];
+      const entries = activeGroup ? (activeGroup.entries || []).filter(e => {
+        if (STATE.filter === 'todo' && e.discovered) return false;
+        if (STATE.filter === 'done' && !e.discovered) return false;
+        if (q && !(e.label || '').toLowerCase().includes(q)) return false;
+        return true;
+      }) : [];
+
+      return `
+        <div class="sec-title"><span>🃏 Collectibles du monde</span></div>
+        <div class="grid-3">
+          ${cols.filter(c => !['scantargets','unidentified'].includes(c.key)).map(c => {
+            const target = c.checklistOf || c.entries || 1;
+            const current = c.checklistValue != null ? c.checklistValue : c.found;
+            const p = Math.min(100, (current / Math.max(1, target)) * 100);
+            const done = current >= target;
+            return `
+              <div class="row-card ${done ? 'is-done' : ''}">
+                <div class="row-top">
+                  <div class="row-title">${esc(c.labelFr)}</div>
+                  <span class="badge ${done ? 'b-done' : 'b-prog'}">${fmtNum(current)} / ${fmtNum(target)}</span>
+                </div>
+                <div class="bar"><div class="bar-fill ${done ? 'done' : ''}" style="width:${p}%"></div></div>
+                <div class="row-meta">
+                  <span>Trouvés (détail) : ${fmtNum(c.found)} / ${fmtNum(c.entries)}</span>
+                  <span>${done ? '✅ Complet' : 'Reste ' + fmtNum(Math.max(0, target - current))}</span>
+                </div>
+                ${c.mapCat ? `<div><button class="map-link-btn" data-openmap="${esc(c.mapCat)}">📍 Voir sur la carte</button></div>` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="sec-title" style="margin-top:26px;"><span>🐾 Compendiums détaillés (Animaux, Armes, Véhicules)</span></div>
+        <div class="sub-tabs">
+          ${comps.map(g => `
+            <button class="pill ${STATE.compGroup===g.group?'active':''}" data-comp="${esc(g.group)}">
+              ${esc(g.labelFr)} (${g.discovered} / ${g.candidates})
+            </button>
+          `).join('')}
+        </div>
+        ${entries.length ? `
+          <div class="item-list">
+            ${entries.slice(0, 300).map(e => `
+              <div class="item-pill ${e.discovered ? 'done' : ''}">
+                <div><b>${esc(e.label)}</b></div>
+                <span class="badge ${e.discovered ? 'b-done' : 'b-todo'}">${e.discovered ? '✅ Découvert' : '❌ Manquant'}</span>
+              </div>
+            `).join('')}
+          </div>
+          ${entries.length > 300 ? `<p class="save-meta" style="text-align:center;">Affichage limité à 300 résultats — utilise la recherche pour filtrer.</p>` : ''}
+        ` : '<div class="empty">Aucun élément trouvé avec ce filtre.</div>'}
+      `;
+    }
+
+    function renderTrophies(r) {
+      const trs = r.trophies?.trophies || [];
+      const sum = r.trophies?.summary || {};
+      const awards = r.trophies?.awards;
+      const q = STATE.search.trim().toLowerCase();
+
+      const isObtained = (t) => t.state === 'done' || MANUAL_TROPHIES.has(t.id);
+      const totalObtained = trs.filter(isObtained).length;
+      const platPct = Math.round((totalObtained / Math.max(1, trs.length)) * 100);
+      const cats = ['all', ...new Set(trs.map(t => t.category || 'Divers'))];
+
+      const gradeBadge = {
+        platinum: ['b-plat', '🏆 Platine'],
+        gold: ['b-gold', '🥇 Or'],
+        silver: ['b-silver', '🥈 Argent'],
+        bronze: ['b-bronze', '🥉 Bronze'],
+      };
+
+      const filtered = trs.filter(t => {
+        if (STATE.trophyGrade !== 'all' && t.grade !== STATE.trophyGrade) return false;
+        if (STATE.trophyCat !== 'all' && (t.category || 'Divers') !== STATE.trophyCat) return false;
+        const done = isObtained(t);
+        if (STATE.filter === 'done' && !done) return false;
+        if (STATE.filter === 'todo' && done) return false;
+        if (q && !`${t.name} ${t.reqFr || t.req} ${t.tipFr || ''} ${t.category || ''}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      const awardsDone = awards && typeof awards === 'object' ? (awards.done ?? awards.count ?? null) : null;
+
+      return `
+        <div class="card" style="margin-bottom:14px;background:linear-gradient(140deg,rgba(167,139,250,0.14),var(--card) 58%);border-color:rgba(167,139,250,0.32);">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px;">
+            <div>
+              <div style="font-size:17px;font-weight:800;">🏆 QG Platine — Vice Got a Price!</div>
+              <div style="font-size:12px;color:var(--muted);">Aucun trophée en ligne ! Les trophées d’histoire et compteurs de ta save sont validés automatiquement ; coche ci-dessous les autres que tu as déjà sur ton PSN.</div>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-size:24px;font-weight:900;color:#ddd6fe;">${totalObtained} / ${trs.length} <span style="font-size:14px;color:var(--muted);">(${platPct} %)</span></div>
+              ${awardsDone != null ? `<div style="font-size:11px;color:var(--cyan);">Compteur d’awards profil dans la save : ${awardsDone} / 54</div>` : ''}
+            </div>
+          </div>
+          <div class="bar"><div class="bar-fill ${totalObtained >= trs.length ? 'done' : ''}" style="width:${platPct}%"></div></div>
+        </div>
+
+        <div class="sub-tabs">
+          <button class="pill ${STATE.trophyGrade==='all'?'active':''}" data-grade="all">Tous (${sum.total ?? trs.length})</button>
+          <button class="pill ${STATE.trophyGrade==='platinum'?'active':''}" data-grade="platinum">🏆 Platine (${sum.byGrade?.platinum ?? 1})</button>
+          <button class="pill ${STATE.trophyGrade==='gold'?'active':''}" data-grade="gold">🥇 Or (${sum.byGrade?.gold ?? 2})</button>
+          <button class="pill ${STATE.trophyGrade==='silver'?'active':''}" data-grade="silver">🥈 Argent (${sum.byGrade?.silver ?? 6})</button>
+          <button class="pill ${STATE.trophyGrade==='bronze'?'active':''}" data-grade="bronze">🥉 Bronze (${sum.byGrade?.bronze ?? 46})</button>
+        </div>
+        <div class="sub-tabs">
+          ${cats.map(c => `<button class="pill ${STATE.trophyCat===c?'active':''}" data-tcat="${esc(c)}">${c === 'all' ? 'Toutes catégories' : esc(c)}</button>`).join('')}
+        </div>
+
+        ${filtered.length ? `
+          <div class="grid-2">
+            ${filtered.map(t => {
+              const [gCls, gLbl] = gradeBadge[t.grade] || ['b-muted', t.grade];
+              const manualOn = MANUAL_TROPHIES.has(t.id);
+              const autoDone = t.state === 'done';
+              const done = autoDone || manualOn;
+              let statusHtml = '<span class="badge b-muted">À faire / PSN</span>';
+              let barHtml = '';
+              if (autoDone) {
+                statusHtml = `<span class="badge b-done">✅ Validé (${esc(t.autoSource || 'save')})</span>`;
+              } else if (manualOn) {
+                statusHtml = '<span class="badge b-done">✅ Obtenu (coché PSN)</span>';
+              } else if (t.state === 'partial' && t.detail) {
+                const d = t.detail;
+                const p = Math.min(100, ((d.value || 0) / Math.max(1, d.of || 1)) * 100);
+                const vTxt = d.unit === 'percent' ? `${Number(d.value).toFixed(1).replace('.', ',')}%` : `${fmtNum(d.value)} / ${fmtNum(d.of)}`;
+                statusHtml = `<span class="badge b-prog">🔄 ${vTxt}</span>`;
+                barHtml = `<div class="bar"><div class="bar-fill" style="width:${p}%"></div></div>`;
+              } else if (t.state === 'none') {
+                statusHtml = '<span class="badge b-todo">❌ 0 % (save)</span>';
+              }
+              return `
+                <div class="row-card ${done ? 'is-done' : ''}">
+                  <div class="row-top">
+                    <div>
+                      <div class="row-title">${esc(t.name)} ${t.hidden ? '<span class="badge b-muted" style="margin-left:4px;">Caché</span>' : ''}</div>
+                      <div class="row-orig">${esc(t.category || 'Divers')}</div>
+                      <div class="item-desc" style="color:var(--text);margin-top:4px;">${esc(t.reqFr || t.req)}</div>
+                    </div>
+                    <div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;">
+                      <span class="badge ${gCls}">${gLbl}</span>
+                      ${statusHtml}
+                    </div>
+                  </div>
+                  ${barHtml}
+                  ${t.tipFr ? `<div class="tip-box"><b>💡 Astuce Platine :</b> ${esc(t.tipFr)}</div>` : ''}
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
+                    ${!autoDone ? `<button class="btn" style="padding:4px 10px;font-size:11px;" data-tr-toggle="${esc(t.id)}">${manualOn ? '↩️ Retirer coche PSN' : '✅ J’ai ce trophée (PSN)'}</button>` : ''}
+                    ${t.mapCat ? `<button class="map-link-btn" style="margin:0;" data-openmap="${esc(t.mapCat)}">📍 Voir sur la carte</button>` : ''}
+                    ${t.tabLink && t.tabLink !== 'map' ? `<button class="btn" style="padding:4px 10px;font-size:11px;" data-jump="${esc(t.tabLink)}">🔗 Ouvrir onglet</button>` : ''}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : '<div class="empty">Aucun trophée trouvé avec ces filtres.</div>'}
+      `;
+    }
+
+    function renderProfile(r) {
+      const chars = r.player?.characters || [];
+      const gar = r.garage || {};
+      const guns = r.guns || {};
+      const q = STATE.search.trim().toLowerCase();
+
+      const vehicles = (gar.vehicles || []).filter(v => {
+        if (STATE.vehFilter === 'lucia' && v.owner !== 'lucia') return false;
+        if (STATE.vehFilter === 'jason' && v.owner !== 'jason') return false;
+        if (STATE.vehFilter === 'shared' && v.owner) return false;
+        if (q && !`${v.label} ${v.plate || ''} ${v.where || ''}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      const ownerBadge = (o) => {
+        if (o === 'lucia') return '<span class="badge" style="background:rgba(255,95,135,0.2);color:#fda4af;">Lucia</span>';
+        if (o === 'jason') return '<span class="badge b-info">Jason</span>';
+        return '<span class="badge b-muted">Commun</span>';
+      };
+
+      const whereFr = { storage: 'Garage / Stockage', exclusive: 'Véhicule exclusif', parked: 'Garé', impound: 'Fourrière' };
+
+      return `
+        <div class="sec-title"><span>👤 Lucia & Jason — Profil & Finances</span></div>
+        <div class="grid-2">
+          ${chars.map(c => {
+            const avgSkill = Array.isArray(c.skills) && c.skills.length
+              ? Math.round(c.skills.reduce((a, b) => a + Number(b || 0), 0) / c.skills.length)
+              : null;
+            return `
+              <div class="row-card">
+                <div class="row-top">
+                  <div>
+                    <div class="row-title">${esc(c.name)}</div>
+                    <div class="row-orig">Profil criminel : ${c.profile != null ? Number(c.profile).toFixed(1) : '—'} • Jauge spéciale : ${c.meter ?? '—'}%</div>
+                  </div>
+                  ${avgSkill != null ? `<span class="badge b-info">Compétences moy. ${avgSkill}/100</span>` : ''}
+                </div>
+                ${Array.isArray(c.skills) ? `
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
+                    ${c.skills.map((sv, idx) => `<span class="badge b-muted">Stat ${idx + 1} : ${sv}</span>`).join('')}
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="sec-title" style="margin-top:22px;">
+          <span>🏠 Propriétés & Garages (${gar.propertiesOwned ?? 0} propriétés possédées)</span>
+          <button class="map-link-btn" style="margin:0;" data-openmap="garages">📍 Voir les garages sur la carte</button>
+        </div>
+        ${(gar.garages || []).length ? `
+          <div class="grid-3">
+            ${gar.garages.map(g => `
+              <div class="row-card">
+                <div class="row-top">
+                  <div class="row-title">${esc(g.label)}</div>
+                  <span class="badge ${g.free > 0 ? 'b-done' : 'b-prog'}">${g.spots - g.free}/${g.spots} occupées</span>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : '<div class="empty">Aucun garage détaillé détecté.</div>'}
+
+        <div class="sec-title" style="margin-top:22px;"><span>🏎️ Mes Véhicules possédés (${(gar.vehicles || []).length})</span></div>
+        <div class="sub-tabs">
+          <button class="pill ${STATE.vehFilter==='all'?'active':''}" data-veh="all">Tous (${(gar.vehicles||[]).length})</button>
+          <button class="pill ${STATE.vehFilter==='lucia'?'active':''}" data-veh="lucia">Lucia (${(gar.vehicles||[]).filter(v=>v.owner==='lucia').length})</button>
+          <button class="pill ${STATE.vehFilter==='jason'?'active':''}" data-veh="jason">Jason (${(gar.vehicles||[]).filter(v=>v.owner==='jason').length})</button>
+          <button class="pill ${STATE.vehFilter==='shared'?'active':''}" data-veh="shared">Communs / Exclusifs (${(gar.vehicles||[]).filter(v=>!v.owner).length})</button>
+        </div>
+        ${vehicles.length ? `
+          <div class="grid-3">
+            ${vehicles.map(v => `
+              <div class="row-card">
+                <div class="row-top">
+                  <div>
+                    <div class="row-title">${esc(v.label)}</div>
+                    <div class="row-orig">${esc(whereFr[v.where] || v.where || 'Garage')} ${v.plate ? '• Plaque : ' + esc(v.plate) : ''}</div>
+                  </div>
+                  ${ownerBadge(v.owner)}
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  ${v.modded ? '<span class="badge b-prog">🔧 Modifié</span>' : ''}
+                  ${v.tracked ? '<span class="badge b-done">📡 Traqueur</span>' : ''}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : '<div class="empty">Aucun véhicule trouvé avec ce filtre.</div>'}
+
+        <div class="sec-title" style="margin-top:22px;"><span>🔫 Arsenal possédé (Lucia & Jason)</span></div>
+        <div class="grid-2">
+          ${(guns.characters || []).map(ch => `
+            <div class="card">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                <span style="font-weight:800;font-size:15px;">${esc(ch.name)}</span>
+                <span class="badge b-info">${(ch.owned || []).length} armes possédées</span>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                ${(ch.owned || []).map(w => `<span class="badge b-muted" title="${esc(w.kind)}">🔫 ${esc(w.label)}</span>`).join('')}
+                ${(ch.legendary || []).map(w => `<span class="badge b-gold">⭐ ${esc(w.label)}</span>`).join('')}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    function renderPlanner(r) {
+      const hist = STATE.history || { snapshots: [], diff: null };
+      const snaps = hist.snapshots || [];
+      const diff = hist.diff;
+
+      // 1. Evolution diff card
+      const diffHtml = diff ? `
+        <div class="card" style="margin-bottom:16px;border-color:rgba(34,197,94,0.35);background:linear-gradient(150deg,rgba(34,197,94,0.10),var(--card) 60%);">
+          <div style="font-weight:800;font-size:15px;margin-bottom:8px;">📈 Progrès entre ${esc(diff.fromAt)} et ${esc(diff.toAt)}</div>
+          <div class="stat-row">
+            <div class="mini-stat"><small>Complétion 100 %</small><b style="color:#86efac;">${diff.deltaOverall >= 0 ? '+' : ''}${String(diff.deltaOverall).replace('.', ',')} %</b></div>
+            <div class="mini-stat"><small>Défis</small><b>${diff.deltaChallenges >= 0 ? '+' : ''}${diff.deltaChallenges}</b></div>
+            <div class="mini-stat"><small>Cascades</small><b>${diff.deltaStunts >= 0 ? '+' : ''}${diff.deltaStunts}</b></div>
+            <div class="mini-stat"><small>Gangs</small><b>${diff.deltaGangs >= 0 ? '+' : ''}${diff.deltaGangs}</b></div>
+            <div class="mini-stat"><small>Argent</small><b style="color:#86efac;">${diff.deltaMoney >= 0 ? '+' : ''}${fmtMoney(diff.deltaMoney)}</b></div>
+          </div>
+          ${(diff.changedLines || []).length ? `
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              ${diff.changedLines.map(cl => `<span class="badge b-done">${esc(cl.labelFr)} : ${esc(cl.fromValue)} → ${esc(cl.toValue)}</span>`).join('')}
+            </div>
+          ` : ''}
+        </div>
+      ` : `
+        <div class="tip-box" style="margin-bottom:16px;">
+          <b>📈 Historique activé :</b> Ta première sauvegarde (${fmtPct(r.meta.overallStored)}) est enregistrée ! Dès que tu récupéreras une nouvelle save via <b>📡 Synchro PS5</b> après une session de jeu, cette section calculera automatiquement tout ce que tu as gagné (+%, défis, gangs, cascades, argent).
+        </div>
+      `;
+
+      // 2. Session Planner (3 modes)
+      let planBody = '';
+      if (STATE.planMode === 'pct') {
+        const ranked = (r.checklist?.lines || [])
+          .filter(l => !l.done)
+          .map(l => ({ ...l, gainLeft: (l.weight || 1) * (1 - Math.min(100, l.percent || 0) / 100) }))
+          .sort((a, b) => b.gainLeft - a.gainLeft)
+          .slice(0, 10);
+        planBody = `
+          <div class="grid-2">
+            ${ranked.map((l, idx) => `
+              <div class="row-card">
+                <div class="row-top">
+                  <div>
+                    <div class="row-title">#${idx + 1} — ${esc(l.labelFr)}</div>
+                    <div class="row-orig">${esc(formatProgressValue(l))} • ${esc(computeRemainingText(l))}</div>
+                  </div>
+                  <span class="badge b-gold">+${l.gainLeft.toFixed(2).replace('.', ',')} %</span>
+                </div>
+                <div class="bar"><div class="bar-fill" style="width:${Math.min(100, l.percent || 0)}%"></div></div>
+                ${l.mapCat ? `<div><button class="map-link-btn" data-openmap="${esc(l.mapCat)}">📍 Ouvrir les lieux sur la carte</button></div>` : ''}
+              </div>
+            `).join('')}
+          </div>
+        `;
+      } else if (STATE.planMode === 'easy_challenges') {
+        // Recommend easiest unfinished challenges (skipping RNG/hard ones like #8/#9/#10 in sports/vehicle)
+        const skipHard = new Set(['sports:8', 'sports:9', 'sports:10', 'vehicle:7', 'vehicle:10', 'survival:8', 'survival:9', 'exploration:8', 'exploration:10', 'criminal:8']);
+        const picks = [];
+        for (const cat of (r.challenges?.categories || [])) {
+          for (const c of (cat.challenges || [])) {
+            if (c.done) continue;
+            const id = `${cat.key}:${c.n}`;
+            if (skipHard.has(id)) continue;
+            picks.push({ ...c, catLabel: cat.labelFr || cat.label, score: c.n });
+          }
+        }
+        picks.sort((a, b) => a.score - b.score);
+        planBody = `
+          <div class="challenge-grid">
+            ${picks.slice(0, 12).map(c => `
+              <div class="challenge-card">
+                <div>
+                  <div class="row-top">
+                    <div class="row-title">${esc(c.catLabel)} #${c.n} — ${esc(c.titleFr || c.title)}</div>
+                    <span class="badge b-info">Rapide</span>
+                  </div>
+                  <div class="item-desc" style="margin-top:6px;color:var(--text);"><b>Objectif :</b> ${esc(c.objectiveFr || c.description)}</div>
+                  ${c.tipFr ? `<div class="tip-box"><b>💡 Comment faire :</b> ${esc(c.tipFr)}</div>` : ''}
+                </div>
+                ${c.mapCat ? `<div><button class="map-link-btn" data-openmap="${esc(c.mapCat)}">📍 Voir sur la carte</button></div>` : ''}
+              </div>
+            `).join('')}
+          </div>
+        `;
+      } else {
+        // Quick wins (arcade games left, unvisited gyms, minigolf, counties with 0 basketball hoops, meditation)
+        const wins = [];
+        const act2 = r.activities?.lines || [];
+        const arcade = act2.find(a => a.key === 'videogames');
+        if (arcade && arcade.done < arcade.of) {
+          const leftGames = (arcade.items || []).filter(i => !i.started && !i.completed).map(i => i.label).join(', ');
+          wins.push({ title: '🕹️ Finir les jeux d’arcade (+1 % facile)', detail: `Il te manque : ${leftGames || (arcade.of - arcade.done) + ' jeu(x)'}`, mapCat: 'arcade' });
+        }
+        const mg = act2.find(a => a.key === 'minigolf');
+        if (mg && mg.done < mg.of) {
+          wins.push({ title: '⛳ Jouer aux 2 parcours de Mini-golf (+1 % facile)', detail: `Actuellement ${mg.done} / ${mg.of} joués.`, mapCat: 'minigolf' });
+        }
+        const pl = act2.find(a => a.key === 'pool');
+        if (pl && pl.done < pl.of) {
+          wins.push({ title: '🎱 Battre 5 adversaires au billard (+1 % facile)', detail: `Actuellement ${pl.done} / 5 battus (valide aussi le défi Série au billard).`, mapCat: 'pool' });
+        }
+        const unGyms = (r.activities?.gyms || []).filter(g => !g.owned);
+        if (unGyms.length) {
+          wins.push({ title: `🏋️ Visiter les ${unGyms.length} salles de sport manquantes`, detail: unGyms.map(g => g.label).join(', '), mapCat: 'gyms' });
+        }
+        const zeroHoops = Object.entries(r.activities?.hoops?.byCounty || {}).filter(([, v]) => v.scored === 0).map(([k]) => k);
+        if (zeroHoops.length) {
+          wins.push({ title: '🏀 Marquer 1 panier dans les comtés manquants (Défi Tournée de basket)', detail: `Comtés encore à 0 : ${zeroHoops.join(', ')}`, mapCat: 'hoops' });
+        }
+        const bankBal = (r.meta?.balances || []).find(b => b.kind === 'bank')?.value || 0;
+        const savBal = (r.meta?.balances || []).find(b => b.kind === 'savings')?.value || 0;
+        if (bankBal < 1500000 && (bankBal + savBal) >= 1500000) {
+          wins.push({ title: '💰 Défi Shopping #10 (Petit magot) faisable en 10 secondes !', detail: `Tu as ${fmtMoney(savBal)} en Épargne familiale : transfère-les sur ton compte BuckMe pour dépasser 1 500 000 $ et valider le défi instantanément !`, mapCat: 'banks' });
+        }
+        planBody = wins.length ? `
+          <div class="grid-2">
+            ${wins.map(w => `
+              <div class="row-card">
+                <div class="row-title">${esc(w.title)}</div>
+                <div class="item-desc" style="color:var(--text);">${esc(w.detail)}</div>
+                ${w.mapCat ? `<div><button class="map-link-btn" data-openmap="${esc(w.mapCat)}">📍 Voir sur la carte</button></div>` : ''}
+              </div>
+            `).join('')}
+          </div>
+        ` : '<div class="empty">Tu as déjà validé tous les objectifs rapides !</div>';
+      }
+
+      return `
+        ${diffHtml}
+        ${window.TrackerTools ? window.TrackerTools.renderTodoBlock() : ''}
+        <div class="sec-title"><span>🧭 Planificateur de prochaine session</span></div>
+        <div class="sub-tabs">
+          <button class="pill ${STATE.planMode==='pct'?'active':''}" data-plan="pct">⚡ Gain maximal de %</button>
+          <button class="pill ${STATE.planMode==='easy_challenges'?'active':''}" data-plan="easy_challenges">🏆 Défis les plus rapides (vers 70/80)</button>
+          <button class="pill ${STATE.planMode==='quick_wins'?'active':''}" data-plan="quick_wins">🏁 Objectifs express (faciles)</button>
+        </div>
+        ${planBody}
+
+        ${snaps.length ? `
+          <div class="sec-title" style="margin-top:24px;"><span>🕒 Historique des synchronisations (${snaps.length})</span></div>
+          <div class="item-list">
+            ${[...snaps].reverse().map(s => `
+              <div class="item-pill">
+                <div>
+                  <div><b>${Number(s.overall || 0).toFixed(2).replace('.', ',')}%</b> — ${esc(s.subtitle || s.slot)}</div>
+                  <div class="item-desc">${esc(s.recordedAt)} • Défis : ${s.challengesDone}/80 • Gangs : ${s.gangsCleared}/39 • Cascades : ${s.stuntsTotal}/300</div>
+                </div>
+                <span class="badge b-info">${s.completeLines}/${s.totalLines}</span>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+      `;
+    }
+
+    function render() {
+      const r = STATE.report;
+      if (!r) return;
+      if (STATE.tab !== 'ps5' && window.PS5Sync) window.PS5Sync.unmount();
+
+      const ckRem = (r.checklist?.lines || []).filter(l => !l.done).length;
+      const chRem = Math.max(0, (r.challenges?.of || 80) - (r.challenges?.done || 0));
+      const smOff = r.sidemissions?.count?.offered ?? 0;
+
+      const trsAll = r.trophies?.trophies || [];
+      const trRem = trsAll.filter(t => t.state !== 'done' && !MANUAL_TROPHIES.has(t.id)).length;
+
+      const tabs = [
+        ['checklist', `🎯 Checklist 100 % (${ckRem} rest.)`],
+        ['map', '🗺️ Carte de Leonida'],
+        ['trophies', `🏅 QG Platine (${trRem} rest.)`],
+        ['ps5', '📡 Synchro PS5'],
+        ['planner', '📈 Évolution & Plan'],
+        ['challenges', `🏆 Défis & Guides (${chRem} rest.)`],
+        ['missions', `📋 Missions annexes (${smOff} dispo)`],
+        ['crime', '🔫 Braquages & Gangs'],
+        ['activities', '🎮 Activités & Cascades'],
+        ['collectibles', '🃏 Collectibles & Compendiums'],
+        ['profile', '👤 Garage & Arsenal'],
+      ];
+
+      let content = '';
+      if (STATE.tab === 'checklist') content = renderChecklist(r);
+      else if (STATE.tab === 'map') content = '<div id="map-host"></div>';
+      else if (STATE.tab === 'ps5') content = '<div id="ps5-host"></div>';
+      else if (STATE.tab === 'planner') content = renderPlanner(r);
+      else if (STATE.tab === 'challenges') content = renderChallenges(r);
+      else if (STATE.tab === 'missions') content = renderMissions(r);
+      else if (STATE.tab === 'crime') content = renderCrime(r);
+      else if (STATE.tab === 'activities') content = renderActivities(r);
+      else if (STATE.tab === 'collectibles') content = renderCollectibles(r);
+      else if (STATE.tab === 'profile') content = renderProfile(r);
+      else if (STATE.tab === 'trophies') content = renderTrophies(r);
+
+      const showGlobalFilter = ['checklist', 'challenges', 'activities', 'collectibles', 'trophies'].includes(STATE.tab);
+      const showToolbar = !['map', 'ps5', 'planner'].includes(STATE.tab);
+
+      $('#app').innerHTML = `
+        ${renderHero(r)}
+        <nav class="tabs">
+          ${tabs.map(([id, lbl]) => `<button class="tab ${STATE.tab===id?'active':''}" data-tab="${id}">${lbl}</button>`).join('')}
+        </nav>
+        ${showToolbar ? `
+        <div class="toolbar">
+          <div class="filter-group">
+            ${showGlobalFilter ? `
+              <button class="pill ${STATE.filter==='todo'?'active':''}" data-filter="todo">❌ Restant à faire</button>
+              <button class="pill ${STATE.filter==='all'?'active':''}" data-filter="all">Tout voir</button>
+              <button class="pill ${STATE.filter==='done'?'active':''}" data-filter="done">✅ Terminé</button>
+            ` : '<span></span>'}
+          </div>
+          <input type="search" id="search-input" placeholder="Rechercher un défi, mission, véhicule, animal, trophée…" value="${esc(STATE.search)}" style="min-width:270px;" />
+        </div>` : ''}
+        <section>${content}</section>
+      `;
+
+      if (STATE.tab === 'map') {
+        window.LeonidaMap.mount(document.getElementById('map-host'), r.playerPosition, r.mapSync);
+      } else if (STATE.tab === 'ps5') {
+        window.PS5Sync.mount(document.getElementById('ps5-host'));
+      } else if (STATE.tab === 'planner' && window.TrackerTools) {
+        window.TrackerTools.bindTodoBlock(render);
+      }
+
+      // Bind events
+      document.querySelectorAll('[data-tab]').forEach(el => {
+        el.onclick = () => { STATE.tab = el.dataset.tab; render(); };
+      });
+      document.querySelectorAll('[data-jump]').forEach(el => {
+        el.onclick = () => { STATE.tab = el.dataset.jump; render(); };
+      });
+      document.querySelectorAll('[data-openmap]').forEach(el => {
+        el.onclick = () => {
+          window.LeonidaMap.focusCategory(el.dataset.openmap);
+          STATE.tab = 'map';
+          render();
+          window.scrollTo({ top: 320, behavior: 'smooth' });
+        };
+      });
+      document.querySelectorAll('[data-filter]').forEach(el => {
+        el.onclick = () => { STATE.filter = el.dataset.filter; render(); };
+      });
+      document.querySelectorAll('[data-sm]').forEach(el => {
+        el.onclick = () => { STATE.smFilter = el.dataset.sm; render(); };
+      });
+      document.querySelectorAll('[data-comp]').forEach(el => {
+        el.onclick = () => { STATE.compGroup = el.dataset.comp; render(); };
+      });
+      document.querySelectorAll('[data-grade]').forEach(el => {
+        el.onclick = () => { STATE.trophyGrade = el.dataset.grade; render(); };
+      });
+      document.querySelectorAll('[data-tcat]').forEach(el => {
+        el.onclick = () => { STATE.trophyCat = el.dataset.tcat; render(); };
+      });
+      document.querySelectorAll('[data-tr-toggle]').forEach(el => {
+        el.onclick = () => {
+          const id = el.dataset.trToggle;
+          if (MANUAL_TROPHIES.has(id)) MANUAL_TROPHIES.delete(id);
+          else MANUAL_TROPHIES.add(id);
+          saveManualTrophies();
+          render();
+        };
+      });
+      document.querySelectorAll('[data-veh]').forEach(el => {
+        el.onclick = () => { STATE.vehFilter = el.dataset.veh; render(); };
+      });
+      document.querySelectorAll('[data-plan]').forEach(el => {
+        el.onclick = () => { STATE.planMode = el.dataset.plan; render(); };
+      });
+      const smNamed = $('#sm-named-only');
+      if (smNamed) {
+        smNamed.onchange = (e) => { STATE.smNamedOnly = e.target.checked; render(); };
+      }
+      const searchEl = $('#search-input');
+      if (searchEl) {
+        searchEl.oninput = (e) => {
+          STATE.search = e.target.value;
+          const pos = e.target.selectionStart;
+          render();
+          const next = $('#search-input');
+          if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+        };
+      }
+    }
+
+    function navigateFromPalette(action) {
+      if (!action) return;
+      if (action.mapPlace) {
+        window.LeonidaMap.jumpToPlace(action.mapPlace);
+        STATE.tab = 'map';
+        render();
+        window.scrollTo({ top: 320, behavior: 'smooth' });
+        return;
+      }
+      if (action.tab) STATE.tab = action.tab;
+      if (action.filter) STATE.filter = action.filter;
+      if (action.compGroup) STATE.compGroup = action.compGroup;
+      if (action.search != null) STATE.search = action.search;
+      render();
+    }
+
+    function renderNoSaveMapView() {
+      $('#app').innerHTML = `
+        <div class="card" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <b>🗺️ Mode Exploration libre — Carte de Leonida (4 000+ points interactifs)</b>
+            <div style="font-size:12px;color:var(--muted);">Tu peux déjà cocher tes points manuellement, puis synchroniser ta PS5 quand tu veux.</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn" id="nosave-import-btn">📥 Importer save</button>
+            <button class="btn btn-primary" id="nosave-back-ps5">📡 Retour Synchro PS5</button>
+          </div>
+        </div>
+        <div id="map-host"></div>
+      `;
+      $('#nosave-import-btn').onclick = () => window.TrackerTools.promptImportSave();
+      $('#nosave-back-ps5').onclick = () => { STATE.exploreNoSave = false; loadSaves(); };
+      window.LeonidaMap.mount(document.getElementById('map-host'), null);
+    }
+
+    window.LeonidaGoTab = (tab) => {
+      if (!STATE.saves.length) {
+        if (tab === 'map') { STATE.exploreNoSave = true; renderNoSaveMapView(); }
+        else { STATE.exploreNoSave = false; loadSaves(); }
+        return;
+      }
+      STATE.tab = tab;
+      render();
+      window.scrollTo({ top: 240, behavior: 'smooth' });
+    };
+    window.LeonidaExploreMap = () => {
+      if (STATE.saves.length) { STATE.tab = 'map'; render(); }
+      else { STATE.exploreNoSave = true; renderNoSaveMapView(); }
+    };
+    window.LeonidaGetSaveIndex = () => STATE.selectedIndex;
+    window.LeonidaGetReport = () => STATE.report;
+    window.LeonidaGetSaves = () => STATE.saves;
+    window.LeonidaGetManualTrophies = () => MANUAL_TROPHIES;
+
+    $('#cmd-top-btn').onclick = () => window.TrackerTools.openPalette(() => STATE.report, navigateFromPalette);
+    $('#coach-top-btn').onclick = () => window.LeonidaCoach.toggle();
+    $('#timer-top-btn').onclick = () => window.TrackerTools.toggleTimer();
+    $('#share-top-btn').onclick = () => window.TrackerTools.openShareCard();
+    $('#compare-top-btn').onclick = () => window.TrackerTools.openComparator();
+    $('#settings-top-btn').onclick = () => window.LeonidaSettings.open();
+    const langSel = $('#lang-select');
+    if (langSel && window.LeonidaI18n) {
+      langSel.value = window.LeonidaI18n.getLang();
+      langSel.onchange = (e) => window.LeonidaI18n.setLang(e.target.value);
+    }
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        window.TrackerTools.openPalette(() => STATE.report, navigateFromPalette);
+      }
+    });
+
+    $('#ps5-top-btn').onclick = () => {
+      STATE.exploreNoSave = false;
+      if (!STATE.saves.length) { loadSaves(); return; }
+      STATE.tab = 'ps5';
+      render();
+      window.scrollTo({ top: 260, behavior: 'smooth' });
+    };
+    $('#save-select').onchange = (e) => {
+      STATE.selectedIndex = Number(e.target.value || 0);
+      loadReport(STATE.selectedIndex);
+    };
+    $('#refresh-btn').onclick = () => loadSaves();
+
+    loadSaves();
+  </script>
+</body>
+</html>
