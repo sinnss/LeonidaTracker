@@ -1397,6 +1397,18 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {'ok': True})
             return
 
+        if parsed.path == '/api/system/shutdown':
+            self._send_json(200, {'ok': True})
+            def _stop():
+                ps5_bridge._cleanup()
+                try:
+                    self.server.shutdown()
+                except Exception:
+                    pass
+                os._exit(0)
+            threading.Thread(target=_stop, daemon=True).start()
+            return
+
         self.send_error(404)
 
 

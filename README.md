@@ -29,11 +29,11 @@
 
 ## 🚀 Quick Start (Windows)
 
-### Option 1 — Standalone `LeonidaTracker.exe` (Recommended)
-1. Download **`LeonidaTracker.exe`** from the [Releases](../../releases) page.
-2. Double-click `LeonidaTracker.exe` from any folder (Desktop, Downloads, USB…).
-3. On first launch, it sets up its local workspace in `Documents\LeonidaTracker\` and opens directly as a native desktop app.
-4. *(First PS5 sync)* Click **🛡️ Configure Firewall (Admin)** inside the PS5 Sync tab, connect GarlicSaves, pair your PS5, and press the console's Power button for 1 second when prompted.
+### Option 1 — Portable Windows Package (Recommended)
+1. Download **`LeonidaTracker-v1.4.1-Windows.zip`** from the [Releases](../../releases) page.
+2. Right-click the ZIP → **Extract All** anywhere (Desktop, Documents, USB…).
+3. Double-click **`LeonidaTracker.exe`** *(or `Lancer-LeonidaTracker.bat`)* — it opens directly in a native Windows application window and stores your saves & settings neatly in `Documents\LeonidaTracker\`.
+4. *(First PS5 sync)* Follow the built-in 4-step Setup Wizard (Language → 1-click Firewall → GarlicSaves → PS5 Pairing).
 
 ### Option 2 — Run from Source / Build `.exe`
 Requires [Save Garage](https://github.com/NotHGM/save-garage) placed alongside this repository (`../save-garage/SaveGarage`) or pointed to via `LEONIDA_SG_ROOT`:
