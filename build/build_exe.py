@@ -7,7 +7,7 @@ import zlib
 import zipfile
 from pathlib import Path
 
-BUILD_VERSION = '1.3.5-sg1.62.0'
+BUILD_VERSION = '1.4.0-sg1.62.0'
 TRACKER_DIR = Path(__file__).resolve().parent.parent
 SG_APP_DIR = (
     Path(os.environ['LEONIDA_SG_ROOT']) / 'app'

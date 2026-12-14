@@ -5,10 +5,12 @@ import gzip
 import http.server
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
 import threading
+import unicodedata
 import urllib.parse
 import webbrowser
 from datetime import datetime
@@ -36,11 +38,13 @@ for sub in ('engine', os.path.join('engine', 'workers'), 'vendor'):
 
 import activities
 import activities2
+import carddata
 import challenges
 import checklist
 import collectibles2 as collectibles
 import compendium
 import discovery
+import featurelib as fl
 import fencing
 import gangs
 import garage
@@ -684,6 +688,121 @@ def build_report(save_path: Path, meta: dict):
     for cat_key in ('banks', 'big-banks', 'payday-loans', 'jewelry', 'convenience', 'liquor', 'pawn-shops', 'fast-food'):
         map_sync[cat_key] = rb_sync
 
+    # 4. Exact save-key pin sync (stunt-jumps, under-bridges, knife-flights, hoops, doubloons)
+    by_key = {}
+    stunt_done_keys = set()
+    for g in (stunts_raw.get('groups') or []):
+        for dk in (g.get('doneKeys') or []):
+            stunt_done_keys.add(str(dk).lower())
+    if stunt_done_keys:
+        by_key['stunt-jumps'] = {k: {'status': 'done', 'detail': '✅ Saut unique validé dans ta save PS5'} for k in stunt_done_keys}
+        by_key['under-bridges'] = {k: {'status': 'done', 'detail': '✅ Vol sous le pont validé dans ta save PS5'} for k in stunt_done_keys}
+        by_key['knife-flights'] = {k: {'status': 'done', 'detail': '✅ Vol sur la tranche validé dans ta save PS5'} for k in stunt_done_keys}
+
+    hoop_sync_k = {}
+    for h in (hoops_raw.get('hoops') or []):
+        if h.get('n') is not None:
+            scored = bool(h.get('scored'))
+            hoop_sync_k[str(h['n'])] = {
+                'status': 'done' if scored else 'todo',
+                'detail': '✅ Panier de basket réussi dans ta save PS5' if scored else 'Panier pas encore marqué',
+            }
+    if hoop_sync_k:
+        by_key['hoops'] = hoop_sync_k
+
+    col_other = (parts.get('collectibles') or {}).get('other') or {}
+    gd_nums = set((col_other.get('goldDoubloons') or {}).get('foundNumbers') or [])
+    if gd_nums:
+        by_key['doubloons'] = {str(n): {'status': 'done', 'detail': '✅ Doublon d’or trouvé dans ta save PS5'} for n in gd_nums}
+
+    map_sync['_byKey'] = by_key
+
+    # 5. ALL 480 Collectible Cards (exact individual card sync + full 18-set breakdown!)
+    def _norm_card(txt):
+        s = unicodedata.normalize('NFKD', str(txt or '')).encode('ascii', 'ignore').decode('ascii').lower()
+        s = re.sub(r'\s*[-–(]\s*standard\s*\)?\s*$', '', s)
+        s = (
+            s.replace('deep red', 'red')
+             .replace('navy blue', 'blue')
+             .replace('dark blue', 'blue')
+             .replace('light blue', 'teal')
+             .replace('dusty pink', 'pink')
+             .replace('bright orange', 'orange')
+        )
+        return re.sub(r'[^a-z0-9]+', ' ', s).strip()
+
+    card_sets_list = []
+    cards_sync = {}
+    try:
+        sv_obj = fl.Save(b)
+        c_tabs = collectibles._tables(sv_obj.text(collectibles.SEC))
+        i_tab = c_tabs.get('I') or {}
+        i_pos = i_tab.get('pos') or {}
+        team_names = getattr(carddata, 'TEAM_NAMES', {}) or {}
+        by_team = {}
+        for k, item_id, team, player_slug, label in carddata.CARDS:
+            found = False
+            sold = False
+            if k in i_pos:
+                e = collectibles._entry(c_tabs, 'I', i_pos[k][0])
+                # e = (stamp, flag, count, turnedIn)
+                flag = e[1] if len(e) > 1 else 0
+                cnt = e[2] if len(e) > 2 else 0
+                sold_flag = e[3] if len(e) > 3 else 0
+                found = bool(cnt > 0 or flag in (5, 7) or sold_flag > 0)
+                sold = bool(sold_flag > 0 or flag == 7)
+            shown = carddata.SHOWN.get(k, label)
+            t_entry = by_team.setdefault(team, {
+                'team': team,
+                'name': team_names.get(team, team.replace('_', ' ').title()),
+                'found': 0,
+                'total': 0,
+                'cards': [],
+            })
+            t_entry['total'] += 1
+            if found:
+                t_entry['found'] += 1
+            t_entry['cards'].append({
+                'label': label,
+                'shown': shown,
+                'found': found,
+                'sold': sold,
+            })
+
+        # Populate map_sync['cards'] with exact set progress for every card!
+        for k, item_id, team, player_slug, label in carddata.CARDS:
+            t_entry = by_team[team]
+            c_rec = next((x for x in t_entry['cards'] if x['label'] == label), None)
+            found = bool(c_rec and c_rec['found'])
+            sold = bool(c_rec and c_rec['sold'])
+            shown = carddata.SHOWN.get(k, label)
+            st_lbl = 'done' if found else 'todo'
+            det = f"Set : {t_entry['name']} ({t_entry['found']}/{t_entry['total']}) • " + (
+                '✅ Rendue (set complété)' if sold else ('✅ Trouvée dans ta save PS5' if found else '❌ Pas encore trouvée')
+            )
+            info = {'status': st_lbl, 'detail': det, 'team': t_entry['name'], 'setProgress': f"{t_entry['found']}/{t_entry['total']}"}
+            for variant in (label, shown):
+                nk = _norm_card(variant)
+                if nk:
+                    cards_sync[nk] = info
+        card_sets_list = list(by_team.values())
+    except Exception:
+        pass
+    map_sync['cards'] = cards_sync
+
+    # 6. Mini-golf
+    mg_sync = {}
+    for ln in (act2_lines or []):
+        if ln.get('key') == 'minigolf':
+            for it in (ln.get('items') or []):
+                if it.get('label'):
+                    mg_sync[_norm(it['label'])] = {
+                        'status': 'done' if it.get('completed') else 'todo',
+                        'detail': '✅ Parcours terminé dans ta save PS5' if it.get('completed') else 'Parcours pas encore joué',
+                    }
+    if mg_sync:
+        map_sync['minigolf'] = mg_sync
+
     report = {
         'generatedAt': datetime.now().strftime('%d/%m/%Y %H:%M:%S'),
         'readOnly': True,
@@ -760,6 +879,7 @@ def build_report(save_path: Path, meta: dict):
             'lines': act2_lines,
         },
         'collectibles': col_cats,
+        'cardSets': card_sets_list,
         'compendium': comp_groups,
         'vehiclesCompendium': {
             'checklist': (parts.get('vehicles') or {}).get('checklist'),

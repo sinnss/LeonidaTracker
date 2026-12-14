@@ -1144,6 +1144,7 @@
       smFilter: 'offered', // 'offered' | 'not_offered' | 'done' | 'all' | 'missed'
       smNamedOnly: true,
       compGroup: 'animals',
+      cardSetFilter: 'all',
       trophyGrade: 'all',
       trophyCat: 'all',
       vehFilter: 'all',    // 'all' | 'lucia' | 'jason' | 'shared'
@@ -1810,6 +1811,51 @@
           }).join('')}
         </div>
 
+        ${(() => {
+          const sets = r.cardSets || [];
+          if (!sets.length) return '';
+          const totalCards = sets.reduce((a, s) => a + s.total, 0);
+          const foundCards = sets.reduce((a, s) => a + s.found, 0);
+          const activeSet = STATE.cardSetFilter === 'all' ? null : sets.find(s => s.team === STATE.cardSetFilter);
+          let cardsList = activeSet
+            ? activeSet.cards.map(c => ({ ...c, teamName: activeSet.name }))
+            : sets.flatMap(s => s.cards.map(c => ({ ...c, teamName: s.name })));
+          cardsList = cardsList.filter(c => {
+            if (STATE.filter === 'todo' && c.found) return false;
+            if (STATE.filter === 'done' && !c.found) return false;
+            if (q && !`${c.shown || ''} ${c.label || ''} ${c.teamName || ''}`.toLowerCase().includes(q)) return false;
+            return true;
+          });
+          return `
+            <div class="sec-title" style="margin-top:26px;">
+              <span>🃏 Toutes les Cartes à collectionner (${foundCards} / ${totalCards} • ${sets.length} sets)</span>
+              <button class="btn btn-primary" data-openmap="cards" style="padding:6px 12px;font-size:12px;">🗺️ Voir les 482 cartes sur la carte</button>
+            </div>
+            <div class="sub-tabs" style="margin-bottom:10px;">
+              <button class="pill ${STATE.cardSetFilter === 'all' ? 'active' : ''}" data-cardset="all">🌟 Tous les sets (${foundCards}/${totalCards})</button>
+              ${sets.map(s => `
+                <button class="pill ${STATE.cardSetFilter === s.team ? 'active' : ''}" data-cardset="${esc(s.team)}">
+                  ${esc(s.name)} (${s.found}/${s.total}) ${s.found >= s.total ? '✅' : ''}
+                </button>
+              `).join('')}
+            </div>
+            <div class="item-list">
+              ${cardsList.map(c => `
+                <div class="item-pill ${c.found ? 'done' : ''}">
+                  <div>
+                    <div><b>${esc(c.shown || c.label)}</b></div>
+                    <div class="item-desc">${esc(c.teamName)}${c.sold ? ' • Vendue' : ''}</div>
+                  </div>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <span class="badge ${c.found ? 'b-done' : 'b-todo'}">${c.found ? '✅ Trouvée' : '❌ Manquante'}</span>
+                    <button class="btn" data-jump-card="${esc(c.shown || c.label)}" style="padding:4px 8px;font-size:11px;" title="Localiser cette carte sur la carte">📍</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `;
+        })()}
+
         <div class="sec-title" style="margin-top:26px;"><span>🐾 Compendiums détaillés (Animaux, Armes, Véhicules)</span></div>
         <div class="sub-tabs">
           ${comps.map(g => `
@@ -2294,6 +2340,17 @@
       });
       document.querySelectorAll('[data-comp]').forEach(el => {
         el.onclick = () => { STATE.compGroup = el.dataset.comp; render(); };
+      });
+      document.querySelectorAll('[data-cardset]').forEach(el => {
+        el.onclick = () => { STATE.cardSetFilter = el.dataset.cardset; render(); };
+      });
+      document.querySelectorAll('[data-jump-card]').forEach(el => {
+        el.onclick = () => {
+          const cardLabel = el.dataset.jumpCard;
+          STATE.tab = 'map';
+          render();
+          setTimeout(() => { window.LeonidaMap?.jumpToCard?.(cardLabel); }, 260);
+        };
       });
       document.querySelectorAll('[data-grade]').forEach(el => {
         el.onclick = () => { STATE.trophyGrade = el.dataset.grade; render(); };
