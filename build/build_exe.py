@@ -1,14 +1,13 @@
 # -*- coding: utf-8 -*-
-"""Build script for clean portable LeonidaTracker-Windows.zip (transparent files, zero embedded dropper, zero private data)."""
+"""Build script for standalone single-file LeonidaTracker.exe (v1.4.2, clean metadata, graceful HTTP shutdown, zero private data)."""
 import os
-import shutil
 import struct
 import subprocess
 import zlib
 import zipfile
 from pathlib import Path
 
-APP_VERSION = '1.4.1'
+APP_VERSION = '1.4.2'
 BUILD_VERSION = f'{APP_VERSION}-sg1.62.0'
 TRACKER_DIR = Path(__file__).resolve().parent.parent
 SG_APP_DIR = (
@@ -64,16 +63,70 @@ def make_icon_ico(out_path: Path):
     out_path.write_bytes(ico)
 
 
+def build_payload(zip_path: Path):
+    """Pack ONLY clean tracker code + official Save Garage runtime (ZERO user data)."""
+    tracker_files = [
+        'server.py', 'guides.py', 'ps5_bridge.py', 'coach_engine.py',
+        'index.html', 'i18n.js', 'map.js', 'ps5sync.js', 'tools.js', 'coach.js', 'settings.js', 'wizard.js',
+    ]
+    sg_top_files = [
+        'build.json', 'relay.token', 'LICENSE', 'NOTICE', 'CREDITS.md', 'requirements.txt',
+    ]
+    sg_dirs = ['python', 'engine', 'vendor']
+    sg_map_files = ['gamemap.bin.gz', 'world.bin.gz', 'leonida.json', 'places.json', 'land.webp']
+
+    count = 0
+    with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        zf.writestr('version.txt', BUILD_VERSION)
+
+        for fname in tracker_files:
+            src = TRACKER_DIR / fname
+            if not src.is_file():
+                raise FileNotFoundError(src)
+            zf.write(src, f'tracker/{fname}')
+            count += 1
+
+        for fname in sg_top_files:
+            src = SG_APP_DIR / fname
+            if src.is_file():
+                zf.write(src, f'save-garage/app/{fname}')
+                count += 1
+
+        for dname in sg_dirs:
+            droot = SG_APP_DIR / dname
+            for p in droot.rglob('*'):
+                if not p.is_file():
+                    continue
+                rel = p.relative_to(SG_APP_DIR)
+                parts_low = [x.lower() for x in rel.parts]
+                if '__pycache__' in parts_low or 'data' in parts_low or p.suffix.lower() == '.pyc':
+                    continue
+                zf.write(p, f'save-garage/app/{rel.as_posix()}')
+                count += 1
+
+        for fname in sg_map_files:
+            src = SG_APP_DIR / 'ui' / 'map' / fname
+            if not src.is_file():
+                raise FileNotFoundError(src)
+            zf.write(src, f'save-garage/app/ui/map/{fname}')
+            count += 1
+
+    mb = zip_path.stat().st_size / (1024 * 1024)
+    print(f'[OK] payload.zip cree : {count} fichiers, {mb:.2f} Mo (ZERO donnee privee)')
+
+
 LAUNCHER_CS = r'''
 using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -89,14 +142,14 @@ namespace LeonidaTracker
     class SplashForm : Form
     {
         private Label _statusLabel;
-        private int _progress = 20;
+        private int _progress = 10;
         private Panel _barPanel;
 
         public SplashForm(Icon appIcon)
         {
             this.FormBorderStyle = FormBorderStyle.None;
             this.StartPosition = FormStartPosition.CenterScreen;
-            this.Size = new Size(440, 180);
+            this.Size = new Size(460, 195);
             this.BackColor = Color.FromArgb(13, 16, 27);
             this.ForeColor = Color.FromArgb(238, 242, 255);
             this.Text = "LeonidaTracker";
@@ -111,7 +164,7 @@ namespace LeonidaTracker
             badge.ForeColor = Color.FromArgb(12, 15, 26);
             badge.BackColor = Color.FromArgb(255, 110, 128);
             badge.TextAlign = ContentAlignment.MiddleCenter;
-            badge.Bounds = new Rectangle(26, 28, 46, 46);
+            badge.Bounds = new Rectangle(28, 30, 46, 46);
             this.Controls.Add(badge);
 
             var title = new Label();
@@ -119,26 +172,26 @@ namespace LeonidaTracker
             title.Font = new Font("Segoe UI", 18f, FontStyle.Bold);
             title.ForeColor = Color.FromArgb(238, 242, 255);
             title.AutoSize = true;
-            title.Location = new Point(86, 26);
+            title.Location = new Point(88, 28);
             this.Controls.Add(title);
 
             var sub = new Label();
-            sub.Text = "GTA VI 100 % & Platine  •  100 % lecture seule";
+            sub.Text = "Suivi 100 % & Platine GTA VI  •  100 % lecture seule";
             sub.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
             sub.ForeColor = Color.FromArgb(148, 163, 184);
             sub.AutoSize = true;
-            sub.Location = new Point(88, 58);
+            sub.Location = new Point(90, 60);
             this.Controls.Add(sub);
 
             _statusLabel = new Label();
-            _statusLabel.Text = "Démarrage de LeonidaTracker...";
+            _statusLabel.Text = "Initialisation de l'application...";
             _statusLabel.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
             _statusLabel.ForeColor = Color.FromArgb(203, 213, 225);
-            _statusLabel.Bounds = new Rectangle(26, 102, 388, 22);
+            _statusLabel.Bounds = new Rectangle(28, 108, 404, 22);
             this.Controls.Add(_statusLabel);
 
             _barPanel = new Panel();
-            _barPanel.Bounds = new Rectangle(26, 132, 388, 9);
+            _barPanel.Bounds = new Rectangle(28, 138, 404, 10);
             _barPanel.BackColor = Color.FromArgb(27, 33, 54);
             _barPanel.Paint += (s, e) =>
             {
@@ -153,6 +206,13 @@ namespace LeonidaTracker
                 }
             };
             this.Controls.Add(_barPanel);
+
+            var foot = new Label();
+            foot.Text = "Dossier : Documents\\LeonidaTracker";
+            foot.Font = new Font("Segoe UI", 8.2f, FontStyle.Regular);
+            foot.ForeColor = Color.FromArgb(100, 116, 139);
+            foot.Bounds = new Rectangle(28, 160, 404, 18);
+            this.Controls.Add(foot);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -191,6 +251,7 @@ namespace LeonidaTracker
 
     class Program
     {
+        const string BUILD_VERSION = "__BUILD_VERSION__";
         const int TRACKER_PORT = 7284;
         const string TRACKER_URL = "http://127.0.0.1:7284";
 
@@ -204,7 +265,6 @@ namespace LeonidaTracker
         {
             try
             {
-                // Clean HTTP shutdown request -> server.py cleanly stops Save Garage and itself
                 var req = (HttpWebRequest)WebRequest.Create(TRACKER_URL + "/api/system/shutdown");
                 req.Method = "POST";
                 req.ContentType = "application/json";
@@ -223,9 +283,7 @@ namespace LeonidaTracker
                 if (_serverProc != null && !_serverProc.HasExited)
                 {
                     if (!_serverProc.WaitForExit(2500))
-                    {
                         _serverProc.Kill();
-                    }
                 }
             }
             catch { }
@@ -273,6 +331,81 @@ namespace LeonidaTracker
             return null;
         }
 
+        static void ExtractRuntime(string runtimeDir, Action<string, int> report)
+        {
+            report("Installation dans Documents\\LeonidaTracker...", 10);
+            Directory.CreateDirectory(runtimeDir);
+
+            string versionFile = Path.Combine(runtimeDir, "version.txt");
+            try { if (File.Exists(versionFile)) File.Delete(versionFile); } catch { }
+
+            var asm = Assembly.GetExecutingAssembly();
+            using (var stream = asm.GetManifestResourceStream("LeonidaTracker.payload.zip"))
+            {
+                if (stream == null) throw new Exception("Ressource interne payload.zip introuvable.");
+                using (var archive = new ZipArchive(stream, ZipArchiveMode.Read))
+                {
+                    int total = Math.Max(1, archive.Entries.Count);
+                    int done = 0;
+                    foreach (var entry in archive.Entries)
+                    {
+                        if (entry.FullName.Equals("version.txt", StringComparison.OrdinalIgnoreCase))
+                        {
+                            done++;
+                            continue;
+                        }
+                        string destPath = Path.GetFullPath(Path.Combine(runtimeDir, entry.FullName.Replace('/', Path.DirectorySeparatorChar)));
+                        if (string.IsNullOrEmpty(entry.Name))
+                        {
+                            Directory.CreateDirectory(destPath);
+                        }
+                        else
+                        {
+                            Directory.CreateDirectory(Path.GetDirectoryName(destPath));
+                            bool isTrackerFile = entry.FullName.StartsWith("tracker/", StringComparison.OrdinalIgnoreCase);
+                            if (!isTrackerFile && File.Exists(destPath))
+                            {
+                                try
+                                {
+                                    if (new FileInfo(destPath).Length == entry.Length)
+                                    {
+                                        done++;
+                                        continue;
+                                    }
+                                }
+                                catch { }
+                            }
+                            Exception lastErr = null;
+                            for (int attempt = 0; attempt < 5; attempt++)
+                            {
+                                try
+                                {
+                                    entry.ExtractToFile(destPath, true);
+                                    lastErr = null;
+                                    break;
+                                }
+                                catch (Exception ex)
+                                {
+                                    lastErr = ex;
+                                    Thread.Sleep(250);
+                                }
+                            }
+                            if (lastErr != null) throw lastErr;
+                        }
+                        done++;
+                        if (done % 25 == 0 || done == total)
+                        {
+                            int pct = 10 + (done * 65 / total);
+                            report("Installation des fichiers (" + (done * 100 / total) + " %)...", pct);
+                        }
+                    }
+                }
+            }
+
+            report("Finalisation de l'installation...", 78);
+            File.WriteAllText(versionFile, BUILD_VERSION, new UTF8Encoding(false));
+        }
+
         static void RunTrayFallback(string homeDir)
         {
             try { Process.Start(new ProcessStartInfo(TRACKER_URL) { UseShellExecute = true }); } catch { }
@@ -280,7 +413,7 @@ namespace LeonidaTracker
             using (var tray = new NotifyIcon())
             {
                 tray.Icon = _appIcon ?? SystemIcons.Application;
-                tray.Text = "LeonidaTracker";
+                tray.Text = "LeonidaTracker — Actif";
                 tray.Visible = true;
 
                 var menu = new ContextMenu();
@@ -293,7 +426,7 @@ namespace LeonidaTracker
                     try { Process.Start(new ProcessStartInfo(homeDir) { UseShellExecute = true }); } catch { }
                 });
                 menu.MenuItems.Add("-");
-                menu.MenuItems.Add("Quitter", (s, e) => Application.ExitThread());
+                menu.MenuItems.Add("Quitter LeonidaTracker", (s, e) => Application.ExitThread());
                 tray.ContextMenu = menu;
                 tray.DoubleClick += (s, e) =>
                 {
@@ -312,28 +445,14 @@ namespace LeonidaTracker
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
-            string exePath = Assembly.GetExecutingAssembly().Location;
-            string appDir = Path.GetDirectoryName(exePath);
-            try { _appIcon = Icon.ExtractAssociatedIcon(exePath); } catch { }
-
-            string sgRoot = Path.Combine(appDir, "app", "save-garage");
-            string pythonExe = Path.Combine(sgRoot, "app", "python", "python.exe");
-            string serverPy = Path.Combine(appDir, "app", "tracker", "server.py");
-
-            if (!File.Exists(pythonExe) || !File.Exists(serverPy))
-            {
-                MessageBox.Show(
-                    "Fichiers de l'application introuvables.\n\nAssure-toi d'avoir bien extrait TOUT le dossier du fichier ZIP avant de lancer LeonidaTracker.exe.",
-                    "LeonidaTracker",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
-                return 1;
-            }
+            try { _appIcon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); } catch { }
 
             string docsDir = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             string homeDir = Path.Combine(docsDir, "LeonidaTracker");
+            string runtimeDir = Path.Combine(homeDir, "runtime");
             string dataDir = Path.Combine(homeDir, "data");
             string profileDir = Path.Combine(homeDir, "window-profile");
+
             Directory.CreateDirectory(homeDir);
             Directory.CreateDirectory(dataDir);
             Directory.CreateDirectory(profileDir);
@@ -350,9 +469,20 @@ namespace LeonidaTracker
                     {
                         try
                         {
+                            string versionFile = Path.Combine(runtimeDir, "version.txt");
+                            bool needExtract = !File.Exists(versionFile) || File.ReadAllText(versionFile).Trim() != BUILD_VERSION;
+                            if (needExtract)
+                            {
+                                ExtractRuntime(runtimeDir, splash.SetStatus);
+                            }
+
+                            string sgRoot = Path.Combine(runtimeDir, "save-garage");
+                            string pythonExe = Path.Combine(sgRoot, "app", "python", "python.exe");
+                            string serverPy = Path.Combine(runtimeDir, "tracker", "server.py");
+
                             if (!IsPortOpen(TRACKER_PORT))
                             {
-                                splash.SetStatus("Démarrage du serveur local...", 55);
+                                splash.SetStatus("Démarrage du serveur local...", 84);
                                 var psi = new ProcessStartInfo(pythonExe, "\"" + serverPy + "\" --no-browser");
                                 psi.WorkingDirectory = homeDir;
                                 psi.UseShellExecute = false;
@@ -375,11 +505,12 @@ namespace LeonidaTracker
                                 }
                                 if (!ready)
                                 {
-                                    throw new Exception("Le serveur local n'a pas répondu sur le port " + TRACKER_PORT + ".");
+                                    throw new Exception("Le serveur local LeonidaTracker n'a pas répondu sur le port " + TRACKER_PORT + ".");
                                 }
                             }
-                            splash.SetStatus("Ouverture de LeonidaTracker...", 100);
-                            Thread.Sleep(150);
+
+                            splash.SetStatus("Ouverture de la fenêtre LeonidaTracker...", 100);
+                            Thread.Sleep(180);
                         }
                         catch (Exception ex)
                         {
@@ -398,6 +529,7 @@ namespace LeonidaTracker
                     worker.IsBackground = true;
                     worker.Start();
                 };
+
                 Application.Run(splash);
             }
 
@@ -452,7 +584,7 @@ namespace LeonidaTracker
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    "Erreur lors de l'ouverture de LeonidaTracker :\n\n" + ex.Message,
+                    "Erreur lors de l'ouverture de la fenêtre LeonidaTracker :\n\n" + ex.Message,
                     "LeonidaTracker — Erreur",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
@@ -471,67 +603,20 @@ namespace LeonidaTracker
 '''
 
 
-def write_plain_helpers(stage_dir: Path):
-    """Plain readable fallback launcher & firewall helper scripts."""
-    (stage_dir / 'Lancer-LeonidaTracker.bat').write_text(
-        '@echo off\r\n'
-        'chcp 65001 >nul\r\n'
-        'set "LEONIDA_HOME=%USERPROFILE%\\Documents\\LeonidaTracker"\r\n'
-        'set "LEONIDA_SG_ROOT=%~dp0app\\save-garage"\r\n'
-        'set "SAVEGARAGE_DATA=%LEONIDA_HOME%\\data"\r\n'
-        'set "PYTHONUTF8=1"\r\n'
-        'if not exist "%SAVEGARAGE_DATA%" mkdir "%SAVEGARAGE_DATA%"\r\n'
-        '"%~dp0app\\save-garage\\app\\python\\python.exe" "%~dp0app\\tracker\\server.py" --open\r\n',
-        encoding='utf-8',
-    )
-
-    (stage_dir / 'setup-pare-feu.ps1').write_text(
-        "$ErrorActionPreference = 'Stop'\r\n"
-        "$program = Join-Path $PSScriptRoot 'app\\save-garage\\app\\python\\python.exe'\r\n"
-        "$virt = @('zerotier','hamachi','vethernet','nord','openvpn','wireguard','tailscale','vmware','virtualbox','bluetooth')\r\n"
-        "Get-NetConnectionProfile | Where-Object { $a = $_.InterfaceAlias.ToLower(); -not ($virt | Where-Object { $a -like \"*$_*\" }) } | ForEach-Object {\r\n"
-        "  if ($_.NetworkCategory -ne 'Private') { Set-NetConnectionProfile -InterfaceIndex $_.InterfaceIndex -NetworkCategory Private }\r\n"
-        "}\r\n"
-        "Remove-NetFirewallRule -DisplayName 'LeonidaTracker PS5 TCP 1004-1005' -ErrorAction SilentlyContinue\r\n"
-        "Remove-NetFirewallRule -DisplayName 'LeonidaTracker PS5 UDP 1006' -ErrorAction SilentlyContinue\r\n"
-        "New-NetFirewallRule -DisplayName 'LeonidaTracker PS5 TCP 1004-1005' -Direction Inbound -Action Allow -Program $program -Profile Private -Protocol TCP -LocalPort 1004-1005 | Out-Null\r\n"
-        "New-NetFirewallRule -DisplayName 'LeonidaTracker PS5 UDP 1006' -Direction Inbound -Action Allow -Program $program -Profile Private -Protocol UDP -LocalPort 1006 | Out-Null\r\n",
-        encoding='utf-8',
-    )
-
-    (stage_dir / 'Configurer-Pare-Feu-PS5.bat').write_text(
-        '@echo off\r\n'
-        'chcp 65001 >nul\r\n'
-        'echo Configuration du reseau Prive et du pare-feu Windows pour LeonidaTracker (PS5)...\r\n'
-        'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup-pare-feu.ps1"\r\n'
-        'if %errorlevel% equ 0 (\r\n'
-        '  echo.\r\n'
-        '  echo [OK] Termine ! Ton reseau est en Prive et le pare-feu autorise la PS5.\r\n'
-        ') else (\r\n'
-        '  echo.\r\n'
-        '  echo [ERREUR] Fais bien CLIC DROIT ^> "Executer en tant qu\'administrateur" sur ce fichier.\r\n'
-        ')\r\n'
-        'echo.\r\n'
-        'pause\r\n',
-        encoding='utf-8',
-    )
-
-
-def build_portable_package():
-    stage_dir = DIST_DIR / 'LeonidaTracker'
-    if stage_dir.exists():
-        shutil.rmtree(stage_dir)
-    stage_dir.mkdir(parents=True)
-
+def main():
     ico_path = BUILD_DIR / 'leonida.ico'
+    zip_path = BUILD_DIR / 'payload.zip'
     cs_path = BUILD_DIR / 'LeonidaTrackerLauncher.cs'
-    exe_path = stage_dir / 'LeonidaTracker.exe'
-    zip_out = DIST_DIR / f'LeonidaTracker-v{APP_VERSION}-Windows.zip'
+    exe_path = DIST_DIR / 'LeonidaTracker.exe'
 
     make_icon_ico(ico_path)
-    cs_path.write_text(LAUNCHER_CS.replace('__APP_VERSION__', APP_VERSION), encoding='utf-8')
+    print(f'[OK] Icone creee : {ico_path}')
 
-    # Compile tiny, clean WinForms launcher (NO embedded binary payload!)
+    build_payload(zip_path)
+
+    cs_src = LAUNCHER_CS.replace('__BUILD_VERSION__', BUILD_VERSION).replace('__APP_VERSION__', APP_VERSION)
+    cs_path.write_text(cs_src, encoding='utf-8')
+
     cmd = [
         str(CSC_EXE),
         '/nologo',
@@ -540,74 +625,23 @@ def build_portable_package():
         '/platform:x64',
         f'/out:{exe_path}',
         f'/win32icon:{ico_path}',
+        '/reference:System.IO.Compression.dll',
+        '/reference:System.IO.Compression.FileSystem.dll',
         '/reference:System.Windows.Forms.dll',
         '/reference:System.Drawing.dll',
+        f'/resource:{zip_path},LeonidaTracker.payload.zip',
         str(cs_path),
     ]
-    print('[BUILD] Compilation lanceur propre LeonidaTracker.exe (sans payload embarque)...')
+    print('[BUILD] Compilation LeonidaTracker.exe (1 seul fichier propre, sans taskkill)...')
     r = subprocess.run(cmd, capture_output=True, text=True, encoding='cp850', errors='replace')
     if r.returncode != 0:
         print('STDOUT:', r.stdout)
         print('STDERR:', r.stderr)
         raise SystemExit(r.returncode)
 
-    exe_kb = exe_path.stat().st_size / 1024.0
-    print(f'[OK] Lanceur compile : {exe_path} ({exe_kb:.1f} Ko)')
-
-    # Copy transparent tracker + clean Save Garage runtime files
-    tracker_dst = stage_dir / 'app' / 'tracker'
-    tracker_dst.mkdir(parents=True, exist_ok=True)
-    tracker_files = [
-        'server.py', 'guides.py', 'ps5_bridge.py', 'coach_engine.py',
-        'index.html', 'i18n.js', 'map.js', 'ps5sync.js', 'tools.js', 'coach.js', 'settings.js', 'wizard.js',
-    ]
-    for fname in tracker_files:
-        shutil.copy2(TRACKER_DIR / fname, tracker_dst / fname)
-
-    sg_dst = stage_dir / 'app' / 'save-garage' / 'app'
-    sg_dst.mkdir(parents=True, exist_ok=True)
-    for fname in ('build.json', 'relay.token', 'LICENSE', 'NOTICE', 'CREDITS.md', 'requirements.txt'):
-        src = SG_APP_DIR / fname
-        if src.is_file():
-            shutil.copy2(src, sg_dst / fname)
-
-    for dname in ('python', 'engine', 'vendor'):
-        droot = SG_APP_DIR / dname
-        for p in droot.rglob('*'):
-            if not p.is_file():
-                continue
-            rel = p.relative_to(SG_APP_DIR)
-            parts_low = [x.lower() for x in rel.parts]
-            if '__pycache__' in parts_low or 'data' in parts_low or p.suffix.lower() == '.pyc':
-                continue
-            dst = sg_dst / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(p, dst)
-
-    map_dst = sg_dst / 'ui' / 'map'
-    map_dst.mkdir(parents=True, exist_ok=True)
-    for fname in ('gamemap.bin.gz', 'world.bin.gz', 'leonida.json', 'places.json', 'land.webp'):
-        shutil.copy2(SG_APP_DIR / 'ui' / 'map' / fname, map_dst / fname)
-
-    (stage_dir / 'app' / 'version.txt').write_text(BUILD_VERSION, encoding='utf-8')
-    shutil.copy2(TRACKER_DIR / 'LICENSE', stage_dir / 'LICENSE')
-    shutil.copy2(TRACKER_DIR / 'README.md', stage_dir / 'README.md')
-    write_plain_helpers(stage_dir)
-
-    # Create clean portable zip
-    if zip_out.exists():
-        zip_out.unlink()
-    count = 0
-    with zipfile.ZipFile(zip_out, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        for p in sorted(stage_dir.rglob('*')):
-            if p.is_file():
-                rel = p.relative_to(DIST_DIR)
-                zf.write(p, rel.as_posix())
-                count += 1
-
-    mb = zip_out.stat().st_size / (1024 * 1024)
-    print(f'[OK] Archive portable creee : {zip_out} ({count} fichiers, {mb:.2f} Mo, ZERO donnee privee)')
+    mb = exe_path.stat().st_size / (1024 * 1024)
+    print(f'[OK] LeonidaTracker.exe compile avec succes : {exe_path} ({mb:.2f} Mo)')
 
 
 if __name__ == '__main__':
-    build_portable_package()
+    main()
