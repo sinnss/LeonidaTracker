@@ -4,11 +4,12 @@ window.LeonidaCoach = (() => {
 
   const QUICK_PROMPTS = [
     { label: '🎯 Que faire maintenant ?', q: 'Que dois-je faire maintenant pour monter le plus vite au 100 % ?' },
+    { label: '🃏 Mes sets de cartes', q: 'Quels sets de cartes il me reste à finir pour 15/18 ?' },
     { label: '🏆 Trophées rapides', q: 'Quels trophées Platine rapides puis-je débloquer maintenant ?' },
-    { label: '🔥 Défi le plus proche', q: 'Quel défi est le plus proche d’être terminé dans ma sauvegarde ?' },
-    { label: '🗺️ Plus proche de moi', q: 'Quel est le collectible ou objectif le plus proche de ma position ?' },
-    { label: '💰 Argent & Braquages', q: 'Combien j’ai d’argent et quels braquages il me reste ?' },
-    { label: '📡 Aide PS5', q: 'Comment synchroniser ou déchiffrer ma sauvegarde PS5 ?' },
+    { label: '⏱️ Temps restant 100 %', q: 'Combien de temps pour finir le 100 % ?' },
+    { label: '🌫️ Quartiers brouillard', q: 'Quels quartiers sont encore dans le brouillard ?' },
+    { label: '🎮 Codes de triche', q: 'Comment activer les codes de triche sur PS5 ?' },
+    { label: '🗺️ Plus proche de moi', q: 'Quel est le collectible le plus proche de ma position ?' },
   ];
 
   let drawerEl = null;
@@ -100,6 +101,15 @@ window.LeonidaCoach = (() => {
       if (typeof window.LeonidaGoTab === 'function') window.LeonidaGoTab('map');
       close();
       setTimeout(() => { window.LeonidaMap?.focusCategory?.(act.cat); }, 350);
+    } else if (act.type === 'map_xy') {
+      if (typeof window.LeonidaGoTab === 'function') window.LeonidaGoTab('map');
+      close();
+      setTimeout(() => { window.LeonidaMap?.focusXY?.(act.x, act.y, act.cat); }, 350);
+    } else if (act.type === 'ask' && act.q) {
+      ask(act.q);
+    } else if (act.type === 'palette') {
+      close();
+      document.getElementById('cmd-top-btn')?.click();
     } else if (act.type === 'timer') {
       window.GTA6Tools?.toggleTimer?.();
     } else if (act.type === 'open_settings') {
@@ -190,8 +200,9 @@ window.LeonidaCoach = (() => {
       <div class="coach-msgs" id="coach-msgs">
         ${messages.length === 0 ? `
           <div class="coach-bubble bot">
-            <b>Salut ! Je suis ton Coach GTA VI local.</b><br/>
-            Pose-moi n'importe quelle question sur ta sauvegarde, un défi, un trophée Platine, un collectible ou la synchro PS5 — ou clique sur un raccourci ci-dessus !
+            <b>Salut ! Je suis ton Coach IA Leonida v2.</b><br/>
+            Je fouille en direct dans <b>toute ta save PS5</b> (80 défis, 55 trophées, 62 cheats, 18 sets de cartes, 101 missions, 52 quartiers, garage, stats) + les <b>5 797 lieux de la carte</b>.<br/><br/>
+            <span style="color:var(--muted);font-size:12px;">Exemples : <i>« quels sets de cartes me manquent ? »</i>, <i>« où trouver les météorites ? »</i>, <i>« code tank Rhino »</i>, <i>« j’ai l’alligator ? »</i>, <i>« combien de temps pour le 100 % ? »</i></span>
           </div>
         ` : messages.map((m, mi) => `
           <div class="coach-bubble ${m.role === 'user' ? 'user' : 'bot'}">

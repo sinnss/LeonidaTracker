@@ -1627,5 +1627,14 @@ window.LeonidaMap = (() => {
     scheduleDraw();
   });
 
-  return { mount, focusCategory, applyPreset, ensureLoaded, getSearchIndex, jumpToPlace, jumpToCard, buildOptimizedRoute, focusNearest, toggleTour };
+  function focusXY(x, y, catId) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (catId) M.enabled.add(catId);
+    M.cx = x;
+    M.cy = y;
+    M.mpp = 1.25;
+    scheduleDraw();
+  }
+
+  return { mount, focusCategory, focusXY, applyPreset, ensureLoaded, getSearchIndex, jumpToPlace, jumpToCard, buildOptimizedRoute, focusNearest, toggleTour };
 })();
