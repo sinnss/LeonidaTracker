@@ -83,6 +83,7 @@ window.LeonidaSettings = (() => {
     timerVolume: 70,          // 0..100
     autoRefreshSec: 0,        // 0 (off) | 30 | 60 | 180
     planSortMode: 'pct',      // 'pct' | 'easy_challenges' | 'quick_wins'
+    autoCheckUpdates: true,   // vérifie automatiquement les MAJ au lancement
   };
 
   let cfg = { ...DEFAULTS };
@@ -574,10 +575,18 @@ window.LeonidaSettings = (() => {
 
         <div class="set-row">
           <div>
-            <div class="set-lbl">🔄 Mises à jour GitHub (LeonidaTracker)</div>
-            <div class="set-desc">Vérifie en 1 clic si une nouvelle version officielle est disponible sur GitHub.</div>
+            <div class="set-lbl">⚡ Mise à jour automatique en 1 clic</div>
+            <div class="set-desc">Télécharge, remplace LeonidaTracker.exe et redémarre tout seul — sans passer par GitHub !</div>
           </div>
-          <button class="btn" id="set-check-update">🔄 Vérifier MAJ</button>
+          <button class="btn btn-primary" id="set-check-update">⬇️ Vérifier & Mettre à jour</button>
+        </div>
+
+        <div class="set-row">
+          <div>
+            <div class="set-lbl">🔔 Vérifier automatiquement les mises à jour au lancement</div>
+            <div class="set-desc">Affiche un bouton « ⬇️ MAJ » en haut dès qu'une nouvelle version officielle sort.</div>
+          </div>
+          <input type="checkbox" id="set-autoCheckUpdates" ${cfg.autoCheckUpdates !== false ? 'checked' : ''} class="set-chk" />
         </div>
 
         <div class="set-row">
@@ -688,6 +697,7 @@ window.LeonidaSettings = (() => {
     bindVal('set-timerVolume', 'timerVolume', Number);
     bindVal('set-autoRefreshSec', 'autoRefreshSec', Number);
     bindVal('set-planSortMode', 'planSortMode');
+    bindChk('set-autoCheckUpdates', 'autoCheckUpdates');
 
     const probeBtn = modalEl.querySelector('#set-probe-llm');
     if (probeBtn) probeBtn.onclick = async () => {
@@ -726,21 +736,9 @@ window.LeonidaSettings = (() => {
     if (impBtn) impBtn.onclick = () => window.GTA6Tools?.importBackup?.();
 
     const updBtn = modalEl.querySelector('#set-check-update');
-    if (updBtn) updBtn.onclick = async () => {
-      updBtn.textContent = '⏳ Vérification…';
-      try {
-        const r = await fetch('/api/system/check-update');
-        const d = await r.json();
-        if (d.hasUpdate) {
-          window.GTA6Tools?.toast?.(`✨ Nouvelle version v${d.latest} disponible sur GitHub !`);
-          fetch('/api/system/open-url', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: d.url }) });
-        } else {
-          window.GTA6Tools?.toast?.(`✅ Tu es déjà à jour (v${d.current}) !`);
-        }
-      } catch (_) {
-        window.GTA6Tools?.toast?.('Impossible de vérifier GitHub hors ligne.');
-      }
-      updBtn.textContent = '🔄 Vérifier MAJ';
+    if (updBtn) updBtn.onclick = () => {
+      close();
+      openUpdateModal(null);
     };
 
     const wizBtn = modalEl.querySelector('#set-open-wizard');
@@ -761,6 +759,319 @@ window.LeonidaSettings = (() => {
     };
   }
 
+  let updModalEl = null;
+  let updPollTimer = null;
+
+  function fmtMb(bytes) {
+    if (!bytes || bytes <= 0) return '—';
+    return (bytes / (1024 * 1024)).toFixed(1).replace('.', ',') + ' Mo';
+  }
+
+  function formatReleaseNotes(md) {
+    if (!md) return '<div style="color:var(--muted);">Nouvelles optimisations et améliorations pour LeonidaTracker.</div>';
+    return esc(md)
+      .split(/\r?\n/)
+      .slice(0, 32)
+      .map(line => {
+        const t = line.trim();
+        if (!t) return '<div style="height:6px;"></div>';
+        if (t.startsWith('### ')) return `<div style="font-weight:800;color:var(--cyan);margin-top:6px;">${t.slice(4)}</div>`;
+        if (t.startsWith('## ')) return `<div style="font-weight:800;color:var(--pink);margin-top:8px;font-size:14px;">${t.slice(3)}</div>`;
+        if (t.startsWith('- ') || t.startsWith('* ')) return `<div style="padding-left:10px;">• ${t.slice(2).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</div>`;
+        return `<div>${t.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</div>`;
+      })
+      .join('');
+  }
+
+  function closeUpdateModal() {
+    if (updPollTimer) { clearInterval(updPollTimer); updPollTimer = null; }
+    if (updModalEl) updModalEl.style.display = 'none';
+  }
+
+  async function openUpdateModal(prefetched, autoStart = false) {
+    if (!updModalEl) {
+      updModalEl = document.createElement('div');
+      updModalEl.className = 'cmd-overlay';
+      updModalEl.id = 'leonida-update-overlay';
+      updModalEl.onclick = (e) => { if (e.target === updModalEl) closeUpdateModal(); };
+      document.body.appendChild(updModalEl);
+    }
+    updModalEl.style.display = 'flex';
+    updModalEl.innerHTML = `
+      <div class="card cmd-modal" style="width:580px;max-width:94vw;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
+          <div style="font-size:18px;font-weight:800;">⚡ Mise à jour automatique — LeonidaTracker</div>
+          <button class="btn" id="upd-close">✕</button>
+        </div>
+        <div id="upd-body" style="padding:18px 4px;text-align:center;color:var(--muted);">
+          ⏳ Vérification de la dernière version disponible…
+        </div>
+      </div>
+    `;
+    updModalEl.querySelector('#upd-close').onclick = closeUpdateModal;
+
+    let info = prefetched;
+    if (!info) {
+      try {
+        const r = await fetch('/api/system/check-update');
+        info = await r.json();
+      } catch (_) {
+        info = { ok: false, error: 'Pas de connexion internet pour vérifier les mises à jour.' };
+      }
+    }
+
+    const body = updModalEl.querySelector('#upd-body');
+    if (!body) return;
+
+    if (!info.ok) {
+      body.innerHTML = `
+        <div style="padding:14px;border-radius:12px;background:var(--red-bg);border:1px solid rgba(244,63,94,0.35);color:#fecdd3;text-align:left;">
+          <b>⚠️ Impossible de vérifier la mise à jour</b>
+          <div style="font-size:12.5px;margin-top:4px;">${esc(info.error || 'Connexion indisponible')}</div>
+        </div>
+        <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px;">
+          <button class="btn" id="upd-retry-chk">🔄 Réessayer</button>
+          <button class="btn" id="upd-cancel">Fermer</button>
+        </div>
+      `;
+      body.querySelector('#upd-retry-chk').onclick = () => openUpdateModal(null);
+      body.querySelector('#upd-cancel').onclick = closeUpdateModal;
+      return;
+    }
+
+    if (!info.hasUpdate) {
+      body.innerHTML = `
+        <div style="padding:18px;border-radius:12px;background:var(--green-bg);border:1px solid rgba(34,197,94,0.35);text-align:center;">
+          <div style="font-size:28px;margin-bottom:4px;">✅</div>
+          <div style="font-size:16px;font-weight:800;color:#86efac;">Tu es déjà sur la dernière version (v${esc(info.current)}) !</div>
+          <div style="font-size:12.5px;color:var(--muted);margin-top:6px;">
+            Dès qu'une nouvelle mise à jour sortira, tu pourras l'installer en 1 clic ici — sans jamais ouvrir GitHub.
+          </div>
+        </div>
+        <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px;">
+          <button class="btn" id="upd-retry-chk">🔄 Revérifier</button>
+          <button class="btn btn-primary" id="upd-done">Parfait !</button>
+        </div>
+      `;
+      body.querySelector('#upd-retry-chk').onclick = () => openUpdateModal(null);
+      body.querySelector('#upd-done').onclick = closeUpdateModal;
+      return;
+    }
+
+    const sizeTxt = info.assetSize ? fmtMb(info.assetSize) : '~21 Mo';
+    const canAuto = Boolean(info.canAutoUpdate);
+    const readonlyWarn = (canAuto && info.writableDir === false)
+      ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--amber-bg);color:#fde68a;font-size:12px;">⚠️ Le dossier actuel de LeonidaTracker.exe semble protégé en écriture. Si le remplacement échoue, déplace l'exe sur le Bureau ou dans Téléchargements.</div>`
+      : '';
+
+    body.style.textAlign = 'left';
+    body.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:12px;background:linear-gradient(135deg, rgba(34,197,94,0.16), rgba(56,232,255,0.12));border:1px solid rgba(34,197,94,0.4);">
+        <div>
+          <div style="font-size:12px;color:var(--muted);">Nouvelle version prête à installer</div>
+          <div style="font-size:18px;font-weight:900;">
+            <span style="color:var(--muted);">v${esc(info.current)}</span>
+            <span style="margin:0 6px;color:var(--cyan);">➜</span>
+            <span style="color:#86efac;">v${esc(info.latest)}</span>
+          </div>
+        </div>
+        <div style="text-align:right;font-size:12px;color:var(--muted);">
+          <div><b>${esc(info.assetName || 'LeonidaTracker.exe')}</b></div>
+          <div>Taille : ${sizeTxt} • Données conservées à 100 %</div>
+        </div>
+      </div>
+
+      ${readonlyWarn}
+
+      <div style="margin-top:12px;">
+        <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px;">📋 Nouveautés de la v${esc(info.latest)} :</div>
+        <div style="max-height:190px;overflow-y:auto;padding:10px 12px;border-radius:10px;background:var(--card-2);border:1px solid var(--border);font-size:12.5px;line-height:1.5;">
+          ${formatReleaseNotes(info.notes)}
+        </div>
+      </div>
+
+      <div id="upd-progress-wrap" style="display:none;margin-top:14px;padding:12px 14px;border-radius:12px;background:var(--card-2);border:1px solid var(--border-strong);">
+        <div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:700;margin-bottom:6px;">
+          <span id="upd-stage-txt">⏳ Préparation…</span>
+          <span id="upd-pct-txt" style="color:var(--cyan);">0 %</span>
+        </div>
+        <div style="height:10px;border-radius:999px;background:rgba(255,255,255,0.08);overflow:hidden;">
+          <div id="upd-bar" style="height:100%;width:0%;background:linear-gradient(90deg, var(--pink), var(--cyan));transition:width .25s ease;"></div>
+        </div>
+        <div id="upd-sub-txt" style="font-size:11.5px;color:var(--muted);margin-top:6px;">Tes sauvegardes PS5, options et trophées ne sont jamais touchés.</div>
+      </div>
+
+      <div id="upd-err-box" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--red-bg);border:1px solid rgba(244,63,94,0.4);color:#fecdd3;font-size:12.5px;"></div>
+
+      <div id="upd-actions" style="margin-top:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <button class="btn" id="upd-later" style="font-size:12.5px;">Plus tard</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${canAuto
+            ? `<button class="btn btn-primary" id="upd-install-now" style="background:linear-gradient(135deg,#22c55e,#06b6d4);color:#06111a;font-weight:900;border:none;padding:10px 18px;">⬇️ Installer & redémarrer maintenant</button>`
+            : `<button class="btn btn-primary" id="upd-open-manual">🌐 Télécharger la v${esc(info.latest)}</button>`
+          }
+        </div>
+      </div>
+    `;
+
+    body.querySelector('#upd-later').onclick = closeUpdateModal;
+    const manualBtn = body.querySelector('#upd-open-manual');
+    if (manualBtn) {
+      manualBtn.onclick = () => {
+        fetch('/api/system/open-url', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: info.url }) });
+      };
+    }
+
+    const startInstall = async () => {
+      const btn = body.querySelector('#upd-install-now');
+      const wrap = body.querySelector('#upd-progress-wrap');
+      const errBox = body.querySelector('#upd-err-box');
+      const stageEl = body.querySelector('#upd-stage-txt');
+      const pctEl = body.querySelector('#upd-pct-txt');
+      const barEl = body.querySelector('#upd-bar');
+      const subEl = body.querySelector('#upd-sub-txt');
+
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ Mise à jour en cours…'; }
+      if (errBox) errBox.style.display = 'none';
+      if (wrap) wrap.style.display = 'block';
+
+      try {
+        const res = await fetch('/api/system/install-update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            assetUrl: info.assetUrl,
+            version: info.latest,
+            assetSize: info.assetSize || 0,
+          }),
+        });
+        const st0 = await res.json();
+        if (st0.status === 'error') throw new Error(st0.error || 'Erreur inconnue');
+      } catch (e) {
+        if (errBox) { errBox.style.display = 'block'; errBox.textContent = '❌ ' + (e.message || e); }
+        if (btn) { btn.disabled = false; btn.textContent = '⬇️ Réessayer l’installation'; }
+        return;
+      }
+
+      if (updPollTimer) clearInterval(updPollTimer);
+      updPollTimer = setInterval(async () => {
+        try {
+          const r = await fetch('/api/system/update-status');
+          const st = await r.json();
+          const pct = Math.max(0, Math.min(100, Number(st.percent || 0)));
+          if (barEl) barEl.style.width = pct + '%';
+          if (pctEl) pctEl.textContent = pct + ' %';
+
+          if (st.status === 'downloading') {
+            if (stageEl) stageEl.textContent = `📥 Téléchargement de LeonidaTracker v${info.latest}…`;
+            if (subEl && st.downloadedBytes > 0) {
+              subEl.textContent = `${fmtMb(st.downloadedBytes)} / ${fmtMb(st.totalBytes || info.assetSize)} — Remplacement automatique dès la fin du téléchargement`;
+            }
+          } else if (st.status === 'verifying') {
+            if (stageEl) stageEl.textContent = '🔍 Vérification de l’intégrité du fichier…';
+            if (subEl) subEl.textContent = 'Contrôle du fichier exécutable Windows avant remplacement…';
+          } else if (st.status === 'applying') {
+            clearInterval(updPollTimer);
+            updPollTimer = null;
+            if (stageEl) stageEl.textContent = `🚀 Installation de la v${info.latest} & redémarrage automatique…`;
+            if (subEl) subEl.textContent = 'La fenêtre va se fermer puis se rouvrir toute seule sur la nouvelle version !';
+            if (btn) btn.textContent = '🚀 Redémarrage en cours…';
+            setTimeout(() => { try { window.close(); } catch (_) {} }, 500);
+          } else if (st.status === 'error') {
+            clearInterval(updPollTimer);
+            updPollTimer = null;
+            if (errBox) { errBox.style.display = 'block'; errBox.textContent = '❌ ' + (st.error || 'Échec du téléchargement'); }
+            if (btn) { btn.disabled = false; btn.textContent = '⬇️ Réessayer l’installation'; }
+          }
+        } catch (_) {
+          // Server is shutting down to perform the exe swap & auto-relaunch!
+          clearInterval(updPollTimer);
+          updPollTimer = null;
+          if (stageEl) stageEl.textContent = `🚀 Remplacement en cours — redémarrage sur v${info.latest}…`;
+          if (barEl) barEl.style.width = '100%';
+          if (pctEl) pctEl.textContent = '100 %';
+          setTimeout(() => { try { window.close(); } catch (_) {} }, 300);
+        }
+      }, 300);
+    };
+
+    const installBtn = body.querySelector('#upd-install-now');
+    if (installBtn) {
+      installBtn.onclick = startInstall;
+      if (autoStart) startInstall();
+    }
+  }
+
+  function showUpdateBanner(info) {
+    if (!info || !info.hasUpdate) return;
+    const dismissKey = 'leonida-dismiss-upd-' + info.latest;
+    if (sessionStorage.getItem(dismissKey) === '1') return;
+    if (document.getElementById('leonida-upd-banner')) return;
+
+    const bar = document.createElement('div');
+    bar.id = 'leonida-upd-banner';
+    bar.style.cssText = 'max-width:1420px;margin:10px auto 0;padding:10px 16px;border-radius:12px;background:linear-gradient(90deg,rgba(34,197,94,0.18),rgba(56,232,255,0.14));border:1px solid rgba(34,197,94,0.45);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;';
+    bar.innerHTML = `
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span style="font-size:18px;">✨</span>
+        <div>
+          <b>Nouvelle version LeonidaTracker v${esc(info.latest)} disponible !</b>
+          <span style="font-size:12.5px;color:var(--muted);margin-left:6px;">(Actuelle : v${esc(info.current)}) — Installation automatique en 1 clic, sans passer par GitHub.</span>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button class="btn btn-primary" id="upd-banner-go" style="background:linear-gradient(135deg,#22c55e,#06b6d4);color:#06111a;font-weight:900;border:none;padding:7px 14px;">⬇️ Mettre à jour (1 clic)</button>
+        <button class="btn" id="upd-banner-dismiss" style="padding:6px 10px;">✕</button>
+      </div>
+    `;
+    const main = document.querySelector('main.container');
+    if (main && main.parentNode) main.parentNode.insertBefore(bar, main);
+    bar.querySelector('#upd-banner-go').onclick = () => openUpdateModal(info, false);
+    bar.querySelector('#upd-banner-dismiss').onclick = () => {
+      sessionStorage.setItem(dismissKey, '1');
+      bar.remove();
+    };
+  }
+
+  async function checkUpdateOnLaunch() {
+    // 1. Detect if we just finished a self-update and show a celebratory toast
+    try {
+      const rInfo = await fetch('/api/system/info');
+      const si = await rInfo.json();
+      const curVer = String(si.version || '').split('-')[0].replace(/^v/, '');
+      const prevVer = localStorage.getItem('leonida-last-ver');
+      if (curVer) {
+        if (prevVer && prevVer !== curVer) {
+          setTimeout(() => {
+            window.GTA6Tools?.toast?.(`🎉 LeonidaTracker mis à jour vers v${curVer} avec succès !`);
+            window.LeonidaHub?.launchConfetti?.();
+            window.LeonidaHub?.playChime?.('win');
+          }, 900);
+        }
+        localStorage.setItem('leonida-last-ver', curVer);
+      }
+    } catch (_) {}
+
+    // 2. Check GitHub Releases in background
+    if (cfg.autoCheckUpdates === false) return;
+    try {
+      const r = await fetch('/api/system/check-update');
+      const d = await r.json();
+      const ub = document.getElementById('update-top-btn');
+      if (ub && d && d.hasUpdate) {
+        ub.style.display = 'inline-flex';
+        ub.textContent = `⬇️ MAJ v${d.latest}`;
+        ub.style.background = 'linear-gradient(135deg, rgba(34,197,94,0.24), rgba(6,182,212,0.22))';
+        ub.style.borderColor = '#22c55e';
+        ub.style.color = '#86efac';
+        ub.style.fontWeight = '800';
+        ub.title = `Installer automatiquement LeonidaTracker v${d.latest} en 1 clic`;
+        ub.onclick = () => openUpdateModal(d, false);
+        showUpdateBanner(d);
+      }
+    } catch (_) {}
+  }
+
   load();
-  return { get, set, reset, open, close, probeLLMs, THEMES };
+  return { get, set, reset, open, close, probeLLMs, openUpdateModal, checkUpdateOnLaunch, THEMES };
 })();

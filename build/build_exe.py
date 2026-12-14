@@ -7,7 +7,7 @@ import zlib
 import zipfile
 from pathlib import Path
 
-APP_VERSION = '2.1.0'
+APP_VERSION = '2.2.0'
 BUILD_VERSION = f'{APP_VERSION}-sg1.62.0'
 TRACKER_DIR = Path(__file__).resolve().parent.parent
 SG_APP_DIR = (
@@ -406,11 +406,90 @@ namespace LeonidaTracker
             File.WriteAllText(versionFile, BUILD_VERSION, new UTF8Encoding(false));
         }
 
-        static void RunTrayFallback(string homeDir)
+        static void CleanupOldUpdateFiles(string exePath, string homeDir)
+        {
+            string oldExe = exePath + ".old";
+            string flagFile = Path.Combine(homeDir, "apply_update.flag");
+            string pendingFile = Path.Combine(homeDir, "update_pending.exe");
+            string partFile = Path.Combine(homeDir, "update_pending.exe.part");
+
+            try { if (File.Exists(flagFile)) File.Delete(flagFile); } catch { }
+            try { if (File.Exists(pendingFile)) File.Delete(pendingFile); } catch { }
+            try { if (File.Exists(partFile)) File.Delete(partFile); } catch { }
+
+            if (File.Exists(oldExe))
+            {
+                var t = new Thread(() =>
+                {
+                    for (int i = 0; i < 20; i++)
+                    {
+                        try
+                        {
+                            if (!File.Exists(oldExe)) break;
+                            File.Delete(oldExe);
+                            break;
+                        }
+                        catch { Thread.Sleep(250); }
+                    }
+                });
+                t.IsBackground = true;
+                t.Start();
+            }
+        }
+
+        static void ApplyPendingSelfUpdate(string exePath, string pendingFile, string flagFile)
+        {
+            try { if (File.Exists(flagFile)) File.Delete(flagFile); } catch { }
+            if (!File.Exists(pendingFile)) return;
+
+            string oldExe = exePath + ".old";
+            try
+            {
+                try { if (File.Exists(oldExe)) File.Delete(oldExe); } catch { }
+
+                // Windows allows renaming a running executable on the same volume
+                File.Move(exePath, oldExe);
+                try
+                {
+                    // File.Copy works both on the same drive and across drives (e.g. USB / D:\)
+                    File.Copy(pendingFile, exePath, true);
+                }
+                catch
+                {
+                    // Rollback if copy fails so the user never loses their .exe
+                    try { if (!File.Exists(exePath) && File.Exists(oldExe)) File.Move(oldExe, exePath); } catch { }
+                    throw;
+                }
+
+                try { File.Delete(pendingFile); } catch { }
+
+                for (int i = 0; i < 20 && IsPortOpen(TRACKER_PORT); i++)
+                {
+                    Thread.Sleep(150);
+                }
+
+                var psi = new ProcessStartInfo(exePath, "--after-update");
+                psi.UseShellExecute = true;
+                psi.WorkingDirectory = Path.GetDirectoryName(exePath);
+                Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    "Impossible de remplacer LeonidaTracker.exe automatiquement :\n\n" + ex.Message +
+                    "\n\nTon ancienne version a été conservée intacte.",
+                    "LeonidaTracker — Mise à jour",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+
+        static void RunTrayFallback(string homeDir, string updateFlagFile)
         {
             try { Process.Start(new ProcessStartInfo(TRACKER_URL) { UseShellExecute = true }); } catch { }
 
             using (var tray = new NotifyIcon())
+            using (var updTimer = new System.Windows.Forms.Timer())
             {
                 tray.Icon = _appIcon ?? SystemIcons.Application;
                 tray.Text = "LeonidaTracker — Actif";
@@ -433,6 +512,17 @@ namespace LeonidaTracker
                     try { Process.Start(new ProcessStartInfo(TRACKER_URL) { UseShellExecute = true }); } catch { }
                 };
 
+                updTimer.Interval = 400;
+                updTimer.Tick += (s, e) =>
+                {
+                    if (File.Exists(updateFlagFile))
+                    {
+                        updTimer.Stop();
+                        Application.ExitThread();
+                    }
+                };
+                updTimer.Start();
+
                 Application.Run();
                 tray.Visible = false;
             }
@@ -445,20 +535,26 @@ namespace LeonidaTracker
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
-            try { _appIcon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); } catch { }
+            string exePath = Assembly.GetExecutingAssembly().Location;
+            try { _appIcon = Icon.ExtractAssociatedIcon(exePath); } catch { }
 
             string docsDir = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             string homeDir = Path.Combine(docsDir, "LeonidaTracker");
             string runtimeDir = Path.Combine(homeDir, "runtime");
             string dataDir = Path.Combine(homeDir, "data");
             string profileDir = Path.Combine(homeDir, "window-profile");
+            string updateFlagFile = Path.Combine(homeDir, "apply_update.flag");
+            string updatePendingFile = Path.Combine(homeDir, "update_pending.exe");
 
             Directory.CreateDirectory(homeDir);
             Directory.CreateDirectory(dataDir);
             Directory.CreateDirectory(profileDir);
 
+            CleanupOldUpdateFiles(exePath, homeDir);
+
             string browserExe = FindChromiumBrowser();
             bool startedServer = false;
+            bool selfUpdateRequested = false;
             Exception startupError = null;
 
             using (var splash = new SplashForm(_appIcon))
@@ -491,6 +587,7 @@ namespace LeonidaTracker
                                 psi.EnvironmentVariables["LEONIDA_HOME"] = homeDir;
                                 psi.EnvironmentVariables["LEONIDA_SG_ROOT"] = sgRoot;
                                 psi.EnvironmentVariables["SAVEGARAGE_DATA"] = dataDir;
+                                psi.EnvironmentVariables["LEONIDA_EXE_PATH"] = exePath;
                                 psi.EnvironmentVariables["PYTHONUTF8"] = "1";
 
                                 _serverProc = Process.Start(psi);
@@ -566,18 +663,43 @@ namespace LeonidaTracker
                     {
                         if (startedServer && appProc != null)
                         {
-                            appProc.WaitForExit();
-                            if (sw.ElapsedMilliseconds < 2500 && _serverProc != null && !_serverProc.HasExited)
+                            while (!appProc.WaitForExit(350))
                             {
-                                RunTrayFallback(homeDir);
+                                if (File.Exists(updateFlagFile))
+                                {
+                                    selfUpdateRequested = true;
+                                    Thread.Sleep(550);
+                                    try { appProc.CloseMainWindow(); } catch { }
+                                    if (!appProc.WaitForExit(2500))
+                                    {
+                                        try { appProc.Kill(); } catch { }
+                                    }
+                                    break;
+                                }
+                            }
+                            if (File.Exists(updateFlagFile))
+                            {
+                                selfUpdateRequested = true;
+                            }
+                            if (!selfUpdateRequested && sw.ElapsedMilliseconds < 2500 && _serverProc != null && !_serverProc.HasExited)
+                            {
+                                RunTrayFallback(homeDir, updateFlagFile);
+                                if (File.Exists(updateFlagFile)) selfUpdateRequested = true;
                             }
                         }
                     }
                 }
                 else
                 {
-                    if (startedServer) RunTrayFallback(homeDir);
-                    else Process.Start(new ProcessStartInfo(TRACKER_URL) { UseShellExecute = true });
+                    if (startedServer)
+                    {
+                        RunTrayFallback(homeDir, updateFlagFile);
+                        if (File.Exists(updateFlagFile)) selfUpdateRequested = true;
+                    }
+                    else
+                    {
+                        Process.Start(new ProcessStartInfo(TRACKER_URL) { UseShellExecute = true });
+                    }
                 }
                 return 0;
             }
@@ -595,6 +717,10 @@ namespace LeonidaTracker
                 if (startedServer)
                 {
                     GracefulShutdownServer();
+                }
+                if ((selfUpdateRequested || File.Exists(updateFlagFile)) && File.Exists(updatePendingFile))
+                {
+                    ApplyPendingSelfUpdate(exePath, updatePendingFile, updateFlagFile);
                 }
             }
         }

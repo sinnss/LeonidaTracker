@@ -71,6 +71,181 @@ import ps5_bridge
 
 MAP_DIR = SAVE_GARAGE_APP / 'ui' / 'map'
 HISTORY_FILE = LEONIDA_HOME / 'history.json'
+EXE_PATH = os.environ.get('LEONIDA_EXE_PATH') or ''
+UPDATE_PENDING_FILE = LEONIDA_HOME / 'update_pending.exe'
+UPDATE_FLAG_FILE = LEONIDA_HOME / 'apply_update.flag'
+
+_UPDATE_LOCK = threading.Lock()
+_UPDATE_STATE = {
+    'status': 'idle',
+    'percent': 0,
+    'downloadedBytes': 0,
+    'totalBytes': 0,
+    'version': '',
+    'message': '',
+    'error': '',
+}
+
+GITHUB_LATEST_API = 'https://api.github.com/repos/sinnss/LeonidaTracker/releases/latest'
+GITHUB_DL_PREFIX = 'https://github.com/sinnss/LeonidaTracker/releases/download/'
+
+
+def _get_current_version() -> str:
+    ver_file = LEONIDA_HOME / 'runtime' / 'version.txt'
+    if ver_file.is_file():
+        return ver_file.read_text(encoding='utf-8').strip()
+    return '2.2.0-dev'
+
+
+def _fetch_latest_release_info():
+    cur_ver = _get_current_version()
+    cur_clean = cur_ver.split('-')[0].lstrip('v')
+    can_auto = bool(EXE_PATH and Path(EXE_PATH).is_file())
+    writable_dir = bool(can_auto and os.access(str(Path(EXE_PATH).parent), os.W_OK))
+    try:
+        req = urllib.request.Request(
+            GITHUB_LATEST_API,
+            headers={'User-Agent': 'LeonidaTracker', 'Accept': 'application/vnd.github+json'},
+        )
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            rel = json.loads(resp.read().decode('utf-8', errors='replace'))
+        tag = str(rel.get('tag_name') or '').lstrip('v')
+        def _vt(s):
+            return tuple(int(x) for x in re.findall(r'\d+', s)[:3])
+        has_new = bool(tag and _vt(tag) > _vt(cur_clean))
+        assets = rel.get('assets') or []
+        exe_asset = next((a for a in assets if str(a.get('name') or '').lower() == 'leonidatracker.exe'), None)
+        if not exe_asset:
+            exe_asset = next((a for a in assets if str(a.get('name') or '').lower().endswith('.exe')), None)
+        asset_url = str(exe_asset.get('browser_download_url') or '') if exe_asset else ''
+        asset_size = int(exe_asset.get('size') or 0) if exe_asset else 0
+        asset_name = str(exe_asset.get('name') or 'LeonidaTracker.exe') if exe_asset else 'LeonidaTracker.exe'
+        return {
+            'ok': True,
+            'current': cur_clean,
+            'latest': tag,
+            'hasUpdate': has_new,
+            'url': rel.get('html_url') or 'https://github.com/sinnss/LeonidaTracker/releases',
+            'name': rel.get('name') or ('v' + tag),
+            'notes': str(rel.get('body') or '')[:3000],
+            'publishedAt': str(rel.get('published_at') or ''),
+            'assetUrl': asset_url,
+            'assetSize': asset_size,
+            'assetName': asset_name,
+            'canAutoUpdate': bool(can_auto and asset_url.startswith(GITHUB_DL_PREFIX)),
+            'writableDir': writable_dir,
+        }
+    except Exception as e:
+        return {
+            'ok': False,
+            'current': cur_clean,
+            'hasUpdate': False,
+            'canAutoUpdate': can_auto,
+            'writableDir': writable_dir,
+            'error': str(e),
+        }
+
+
+def _set_update_state(**kwargs):
+    with _UPDATE_LOCK:
+        _UPDATE_STATE.update(kwargs)
+
+
+def _start_auto_update(asset_url: str = '', version: str = '', expected_size: int = 0):
+    with _UPDATE_LOCK:
+        if _UPDATE_STATE['status'] in ('checking', 'downloading', 'verifying', 'applying'):
+            return dict(_UPDATE_STATE)
+
+    if not EXE_PATH or not Path(EXE_PATH).is_file():
+        return {'status': 'error', 'error': 'Mise à jour automatique disponible uniquement depuis LeonidaTracker.exe.'}
+
+    if not os.access(str(Path(EXE_PATH).parent), os.W_OK):
+        return {'status': 'error', 'error': f'Dossier en lecture seule ({Path(EXE_PATH).parent}). Déplace LeonidaTracker.exe sur le Bureau ou dans Téléchargements.'}
+
+    _set_update_state(
+        status='checking',
+        percent=2,
+        downloadedBytes=0,
+        totalBytes=int(expected_size or 0),
+        version=str(version or ''),
+        message='Préparation du téléchargement…',
+        error='',
+    )
+
+    def _worker():
+        part_file = LEONIDA_HOME / 'update_pending.exe.part'
+        try:
+            url = str(asset_url or '').strip()
+            ver = str(version or '').strip()
+            exp_sz = int(expected_size or 0)
+            if not url:
+                info = _fetch_latest_release_info()
+                if not info.get('ok') or not info.get('assetUrl'):
+                    raise RuntimeError(info.get('error') or 'Impossible de trouver le fichier LeonidaTracker.exe dans la dernière release.')
+                url = info['assetUrl']
+                ver = ver or info.get('latest') or ''
+                exp_sz = exp_sz or int(info.get('assetSize') or 0)
+
+            if not url.startswith(GITHUB_DL_PREFIX):
+                raise RuntimeError('URL de mise à jour refusée par sécurité (doit provenir du dépôt officiel sinnss/LeonidaTracker).')
+
+            _set_update_state(
+                status='downloading',
+                percent=3,
+                downloadedBytes=0,
+                totalBytes=exp_sz,
+                version=ver,
+                message=f'Téléchargement de LeonidaTracker v{ver}…',
+                error='',
+            )
+
+            req = urllib.request.Request(url, headers={'User-Agent': 'LeonidaTracker-Updater'})
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                hdr_len = int(resp.headers.get('Content-Length') or 0)
+                total = hdr_len or exp_sz
+                _set_update_state(totalBytes=total)
+                downloaded = 0
+                with open(part_file, 'wb') as out:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        downloaded += len(chunk)
+                        pct = int(min(94, 3 + (downloaded * 91 / total))) if total > 0 else 50
+                        _set_update_state(downloadedBytes=downloaded, percent=pct)
+
+            _set_update_state(status='verifying', percent=96, message='Vérification de l’intégrité du fichier…')
+            sz = part_file.stat().st_size
+            if sz < 10 * 1024 * 1024:
+                raise RuntimeError(f'Fichier téléchargé incomplet ({sz} octets).')
+            if total > 0 and sz != total:
+                raise RuntimeError(f'Taille incohérente ({sz} / {total} octets).')
+            with open(part_file, 'rb') as chk:
+                magic = chk.read(2)
+            if magic != b'MZ':
+                raise RuntimeError('Le fichier téléchargé n’est pas un exécutable Windows valide.')
+
+            os.replace(str(part_file), str(UPDATE_PENDING_FILE))
+
+            _set_update_state(
+                status='applying',
+                percent=100,
+                message=f'Remplacement de LeonidaTracker.exe par v{ver} et redémarrage automatique…',
+            )
+            # Trigger the native C# launcher to close window, stop server, replace exe, and relaunch!
+            UPDATE_FLAG_FILE.write_text(ver or 'latest', encoding='utf-8')
+        except Exception as e:
+            try:
+                if part_file.is_file():
+                    part_file.unlink()
+            except Exception:
+                pass
+            _set_update_state(status='error', error=str(e), message='Échec de la mise à jour.')
+
+    threading.Thread(target=_worker, daemon=True).start()
+    with _UPDATE_LOCK:
+        return dict(_UPDATE_STATE)
 
 PORT = int(os.environ.get('GTA6_TRACKER_PORT', '7284'))
 HOST = '127.0.0.1'
@@ -1306,40 +1481,23 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(code, data)
             return
         if parsed.path == '/api/system/info':
-            ver_file = LEONIDA_HOME / 'runtime' / 'version.txt'
-            ver = ver_file.read_text(encoding='utf-8').strip() if ver_file.is_file() else '2.0.0-dev'
             self._send_json(200, {
                 'homeDir': str(LEONIDA_HOME),
                 'dataDir': str(SAVEGARAGE_DATA_DIR),
-                'version': ver,
+                'version': _get_current_version(),
                 'port': PORT,
+                'canAutoUpdate': bool(EXE_PATH and Path(EXE_PATH).is_file()),
+                'exePath': EXE_PATH,
             })
             return
         if parsed.path == '/api/system/check-update':
-            ver_file = LEONIDA_HOME / 'runtime' / 'version.txt'
-            cur_ver = ver_file.read_text(encoding='utf-8').strip() if ver_file.is_file() else '2.0.0'
-            cur_clean = cur_ver.split('-')[0].lstrip('v')
-            try:
-                req = urllib.request.Request(
-                    'https://api.github.com/repos/sinnss/LeonidaTracker/releases/latest',
-                    headers={'User-Agent': 'LeonidaTracker', 'Accept': 'application/vnd.github+json'},
-                )
-                with urllib.request.urlopen(req, timeout=3.5) as resp:
-                    rel = json.loads(resp.read().decode('utf-8', errors='replace'))
-                tag = str(rel.get('tag_name') or '').lstrip('v')
-                def _vt(s):
-                    return tuple(int(x) for x in re.findall(r'\d+', s)[:3])
-                has_new = bool(tag and _vt(tag) > _vt(cur_clean))
-                self._send_json(200, {
-                    'ok': True,
-                    'current': cur_clean,
-                    'latest': tag,
-                    'hasUpdate': has_new,
-                    'url': rel.get('html_url') or 'https://github.com/sinnss/LeonidaTracker/releases',
-                    'name': rel.get('name') or ('v' + tag),
-                })
-            except Exception as e:
-                self._send_json(200, {'ok': False, 'current': cur_clean, 'hasUpdate': False, 'error': str(e)})
+            self._send_json(200, _fetch_latest_release_info())
+            return
+        if parsed.path == '/api/system/update-status':
+            with _UPDATE_LOCK:
+                st = dict(_UPDATE_STATE)
+            st['canAutoUpdate'] = bool(EXE_PATH and Path(EXE_PATH).is_file())
+            self._send_json(200, st)
             return
         if parsed.path == '/api/coach/status':
             qs = urllib.parse.parse_qs(parsed.query)
@@ -1468,6 +1626,15 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(200, {'ok': True, 'message': 'Demande Administrateur Windows ouverte pour configurer le pare-feu PS5.'})
             except Exception as e:
                 self._send_json(500, {'error': str(e)})
+            return
+
+        if parsed.path == '/api/system/install-update':
+            st = _start_auto_update(
+                asset_url=body.get('assetUrl') or '',
+                version=body.get('version') or '',
+                expected_size=int(body.get('assetSize') or 0),
+            )
+            self._send_json(200, st)
             return
 
         if parsed.path == '/api/system/clear-cache':

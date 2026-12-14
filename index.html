@@ -1119,7 +1119,7 @@
         <option value="tr">🇹🇷 TR</option>
       </select>
       <button class="btn" id="settings-top-btn" title="Options & Paramètres (thèmes, carte, IA Ollama, pare-feu…)">⚙️ Options</button>
-      <button class="btn" id="update-top-btn" style="display:none;border-color:#22c55e;color:#86efac;" title="Nouvelle version disponible sur GitHub">✨ MAJ</button>
+      <button class="btn" id="update-top-btn" style="display:none;border-color:#22c55e;color:#86efac;" title="Installer la nouvelle version automatiquement en 1 clic">⬇️ MAJ</button>
     </div>
   </header>
 
@@ -2522,15 +2522,8 @@
 
     loadSaves();
 
-    // Discreet background GitHub release update check
-    fetch('/api/system/check-update').then(r => r.json()).then(d => {
-      const ub = document.getElementById('update-top-btn');
-      if (ub && d && d.hasUpdate) {
-        ub.style.display = 'inline-flex';
-        ub.textContent = `✨ v${d.latest}`;
-        ub.onclick = () => fetch('/api/system/open-url', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: d.url }) });
-      }
-    }).catch(() => {});
+    // Discreet background 1-click Auto-Update check (no GitHub page needed!)
+    window.LeonidaSettings?.checkUpdateOnLaunch?.();
   </script>
 </body>
 </html>
