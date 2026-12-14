@@ -1641,6 +1641,9 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             l_url = (qs.get('lmstudioUrl') or ['http://127.0.0.1:1234'])[0]
             self._send_json(200, coach_engine.detect_local_llms(o_url, l_url))
             return
+        if parsed.path == '/api/coach/ollama-pull-status':
+            self._send_json(200, coach_engine.get_ollama_pull_status())
+            return
         if parsed.path == '/api/compare':
             qs = urllib.parse.parse_qs(parsed.query)
             saves = discover_saves()
@@ -1713,6 +1716,17 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, res)
             return
 
+        if parsed.path == '/api/coach/ollama-start':
+            o_url = str(body.get('ollamaUrl') or 'http://127.0.0.1:11434')
+            self._send_json(200, coach_engine.start_ollama(o_url))
+            return
+
+        if parsed.path == '/api/coach/ollama-pull':
+            model = str(body.get('model') or 'qwen2.5:3b')
+            o_url = str(body.get('ollamaUrl') or 'http://127.0.0.1:11434')
+            self._send_json(200, coach_engine.start_ollama_pull(model, o_url))
+            return
+
         if parsed.path == '/api/saves/import':
             try:
                 b64 = body.get('dataBase64') or ''
@@ -1739,6 +1753,8 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             allowed_host = (
                 host == 'garlicsaves.com'
                 or host.endswith('.garlicsaves.com')
+                or host == 'ollama.com'
+                or host.endswith('.ollama.com')
                 or (host == 'github.com' and u.path.lower().startswith('/sinnss/leonidatracker'))
             )
             if u.scheme != 'https' or not allowed_host:

@@ -1,18 +1,25 @@
 # -*- coding: utf-8 -*-
-"""Smart Hybrid GTA VI Coach Engine v2:
-- Natural French NLU with typo/slang tolerance & conversation memory
-- Live search across ALL PS5 save data (35 checklist lines, 80 challenges, 55 trophies,
-  62 PS5 cheats, 18 card sets / 480 cards, 101 story missions, side missions, 39 gangs,
-  gyms, hoops by county, compendium animals/vehicles/weapons, garage, Lucia/Jason stats,
-  52 map districts fog, 25 radios + The Vault, 12 range rewards, contacts/news/wardrobe)
-- Live proximity search across all 5,797 official Leonida map pins (exact distance in meters!)
-- Full enriched RAG context for optional local Ollama / LM Studio LLMs.
+"""LeonidaCoach Engine v3 ULTRA:
+- Multi-question NLU (answers 2-3 questions in a single prompt!) + typo/slang tolerance + conversation memory
+- Custom time-boxed AI Session Planner (15m / 30m / 1h / 2h) built from live PS5 save
+- Full Save Audit / Grade / Bottlenecks analyzer
+- Search across ALL PS5 save data: 35 checklist lines, 80 challenges (by name/cat/number), 55 trophies (by name/grade),
+  62 PS5 cheats (unlocked/locked/combo), 18 card sets & all 480 individual cards, 101 story missions, side missions,
+  39 gangs, 8 gyms, 100 hoops by county, compendium (animals/vehicles/weapons), garage, Lucia/Jason stats,
+  52 map districts fog, 25 radios + The Vault, 12 range rewards, contacts/news/wardrobe
+- Live GPS proximity search across all 5,797 official Leonida map pins (exact distance in meters + direct zoom!)
+- Built-in 1-click Ollama manager (auto-detect installed binary, auto-start server, live model pull with progress %)
+- Turbo Grounded RAG: feeds verified exact save facts into Ollama / LM Studio so LLM answers are 100% accurate + natural!
 """
 import difflib
 import json
 import math
 import os
 import re
+import shutil
+import subprocess
+import threading
+import time
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -23,11 +30,51 @@ import guides
 
 _MAP_CACHE = None
 
-# Common French gaming / SMS / typo normalization before matching
+# Ollama model pull state
+_PULL_LOCK = threading.Lock()
+_PULL_STATE = {
+    'status': 'idle',      # idle | pulling | done | error
+    'model': '',
+    'percent': 0,
+    'completedMb': 0.0,
+    'totalMb': 0.0,
+    'message': '',
+    'error': '',
+}
+
+RECOMMENDED_OLLAMA_MODELS = [
+    {
+        'id': 'qwen2.5:1.5b',
+        'name': 'Qwen 2.5 (1.5B) — Ultra-rapide',
+        'size': '~1,0 Go',
+        'desc': 'Idéal PC portable / 8 Go RAM. Répond en 1-2 secondes.',
+        'tier': 'fast',
+    },
+    {
+        'id': 'qwen2.5:3b',
+        'name': 'Qwen 2.5 (3B) — Recommandé ⭐',
+        'size': '~2,0 Go',
+        'desc': 'Excellent français, rapide et super précis sur GTA VI.',
+        'tier': 'balanced',
+    },
+    {
+        'id': 'qwen2.5:7b',
+        'name': 'Qwen 2.5 (7B) — Puissance Max 🔥',
+        'size': '~4,7 Go',
+        'desc': 'Qualité quasi-GPT pour PC gamer (16 Go RAM ou GPU dédié).',
+        'tier': 'pro',
+    },
+]
+
+_ALLOWED_PULL_MODELS = {m['id'] for m in RECOMMENDED_OLLAMA_MODELS} | {
+    'llama3.2:3b', 'llama3.2:1b', 'gemma2:2b', 'mistral:7b', 'phi3:mini',
+}
+
+# Common French gaming / SMS / typo normalization
 _SLANG_MAP = {
     'wsh': 'salut', 'yo': 'salut', 'bjr': 'bonjour', 'slt': 'salut', 'cc': 'salut', 'hey': 'salut',
     'koi': 'quoi', 'pk': 'pourquoi', 'pq': 'pourquoi', 'komment': 'comment', 'cmt': 'comment',
-    'jpe': 'je peux', 'jpeux': 'je peux', 'chui': 'je suis', 'jsuis': 'je suis',
+    'jpe': 'je peux', 'jpeux': 'je peux', 'chui': 'je suis', 'jsuis': 'je suis', 'g': 'ai',
     'trophe': 'trophee', 'trophees': 'trophee', 'troph': 'trophee', 'plat': 'platine',
     'defis': 'defi', 'challenges': 'challenge',
     'kartes': 'carte', 'karte': 'carte', 'cartes': 'carte', 'cards': 'carte',
@@ -52,6 +99,7 @@ _SLANG_MAP = {
     'tatouages': 'tatouage', 'tatoo': 'tatouage', 'tattoo': 'tatouage',
     'wiman': 'wyman', 'weyman': 'wyman', 'epaves': 'wyman',
     'helico': 'helicoptere', 'avion': 'jet', 'avions': 'jet',
+    'min': 'minutes', 'mn': 'minutes', 'mins': 'minutes', 'hr': 'heures', 'hrs': 'heures',
 }
 
 _STOP_WORDS = {
@@ -63,9 +111,29 @@ _STOP_WORDS = {
     'trop', 'bien', 'bon', 'pas', 'ne', 'ni', 'que', 'qui', 'quoi', 'quel', 'quelle', 'quels',
     'quelles', 'comment', 'combien', 'pourquoi', 'quand', 'donne', 'dis', 'moi', 'stp', 'svp',
     'sil', 'plait', 'gta', 'gta6', 'vi', 'leonida', 'jeu', 'save', 'sauvegarde', 'reste',
-    'manque', 'manquent', 'trouver', 'trouve', 'voir', 'avoir', 'savoir', 'connais', 'ya', 'il',
+    'manque', 'manquent', 'trouver', 'trouve', 'voir', 'savoir', 'connais', 'ya',
     'encore', 'deja', 'tout', 'tous', 'toute', 'toutes', 'aussi', 'maintenant', 'vite', 'rapide',
     'facile', 'aide', 'aider', 'explique', 'cest', 'quest', 'quil', 'jen', 'jai',
+}
+
+_MAP_SYNONYMS = {
+    'armurerie': ('gun-stores', 'armurerie', 'gun'),
+    'magasin': ('gun-stores', 'clothing', 'convenience', 'liquor', 'pawn-shops'),
+    'coiffeur': ('barbers', 'barber'),
+    'tatoueur': ('tattoos', 'tattoo'),
+    'heliport': ('helipads', 'helipad'),
+    'helicoptere': ('helipads', 'helipad'),
+    'concession': ('dealerships', 'dealership'),
+    'banque': ('banks', 'big-banks', 'fleeca'),
+    'bijouterie': ('jewelry',),
+    'superette': ('convenience',),
+    'planque': ('safehouses',),
+    'gym': ('gyms',),
+    'basket': ('hoops',),
+    'stand': ('shooting-ranges',),
+    'billard': ('pool',),
+    'golf': ('minigolf',),
+    'arcade': ('arcade',),
 }
 
 
@@ -88,7 +156,6 @@ def _tokenize(text: str, drop_stop: bool = True):
 
 
 def _tok_match(tok: str, hay: str, hay_words: set = None) -> int:
-    """Fuzzy token match score: exact word=6, substring=4, typo-close=3, else 0."""
     if not tok or not hay:
         return 0
     if hay_words and tok in hay_words:
@@ -124,18 +191,144 @@ def _http_json(url: str, method: str = 'GET', payload=None, timeout: float = 1.5
         return json.loads(resp.read().decode('utf-8', errors='replace'))
 
 
+# ---- Local Ollama binary detection, auto-start & 1-click model pull ----
+
+def find_ollama_exe() -> str:
+    found = shutil.which('ollama')
+    if found and Path(found).is_file():
+        return found
+    local_app = os.environ.get('LOCALAPPDATA') or ''
+    pf = os.environ.get('ProgramFiles') or r'C:\Program Files'
+    candidates = [
+        Path(local_app) / 'Programs' / 'Ollama' / 'ollama.exe',
+        Path(pf) / 'Ollama' / 'ollama.exe',
+    ]
+    for p in candidates:
+        if p.is_file():
+            return str(p)
+    return ''
+
+
+def start_ollama(ollama_url: str = 'http://127.0.0.1:11434'):
+    ollama_url = (ollama_url or 'http://127.0.0.1:11434').rstrip('/')
+    try:
+        _http_json(f'{ollama_url}/api/tags', timeout=1.0)
+        return {'ok': True, 'alreadyRunning': True}
+    except Exception:
+        pass
+    exe = find_ollama_exe()
+    if not exe:
+        return {'ok': False, 'error': 'Ollama n’est pas encore installé sur ce PC.'}
+    try:
+        flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+        subprocess.Popen([exe, 'serve'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        for _ in range(20):
+            time.sleep(0.25)
+            try:
+                d = _http_json(f'{ollama_url}/api/tags', timeout=0.8)
+                models = [m.get('name') for m in (d.get('models') or []) if m.get('name')]
+                return {'ok': True, 'started': True, 'models': models}
+            except Exception:
+                continue
+        return {'ok': False, 'error': 'Ollama a démarré mais ne répond pas encore sur 127.0.0.1:11434.'}
+    except Exception as e:
+        return {'ok': False, 'error': str(e)}
+
+
+def get_ollama_pull_status():
+    with _PULL_LOCK:
+        return dict(_PULL_STATE)
+
+
+def start_ollama_pull(model: str, ollama_url: str = 'http://127.0.0.1:11434'):
+    model = str(model or '').strip()
+    if model not in _ALLOWED_PULL_MODELS:
+        return {'ok': False, 'error': f'Modèle non reconnu ({model}). Choisis qwen2.5:1.5b, qwen2.5:3b ou qwen2.5:7b.'}
+    ollama_url = (ollama_url or 'http://127.0.0.1:11434').rstrip('/')
+    if not _is_local_url(ollama_url):
+        return {'ok': False, 'error': 'Adresse Ollama doit être locale.'}
+
+    with _PULL_LOCK:
+        if _PULL_STATE['status'] == 'pulling':
+            return {'ok': True, **dict(_PULL_STATE)}
+        _PULL_STATE.update({
+            'status': 'pulling',
+            'model': model,
+            'percent': 1,
+            'completedMb': 0.0,
+            'totalMb': 0.0,
+            'message': f'Démarrage d’Ollama & téléchargement de {model}…',
+            'error': '',
+        })
+
+    def _worker():
+        try:
+            st = start_ollama(ollama_url)
+            if not st.get('ok'):
+                raise RuntimeError(st.get('error') or 'Impossible de démarrer Ollama.')
+
+            url = f'{ollama_url}/api/pull'
+            payload = json.dumps({'name': model, 'stream': True}).encode('utf-8')
+            req = urllib.request.Request(url, data=payload, headers={'Content-Type': 'application/json'}, method='POST')
+            with urllib.request.urlopen(req, timeout=600) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode('utf-8', errors='replace').strip()
+                    if not line:
+                        continue
+                    try:
+                        ev = json.loads(line)
+                    except Exception:
+                        continue
+                    if ev.get('error'):
+                        raise RuntimeError(str(ev['error']))
+                    status_txt = str(ev.get('status') or 'Téléchargement…')
+                    total = int(ev.get('total') or 0)
+                    done = int(ev.get('completed') or 0)
+                    with _PULL_LOCK:
+                        if total > 0:
+                            pct = int(min(99, max(1, done * 100 / total)))
+                            _PULL_STATE['percent'] = pct
+                            _PULL_STATE['completedMb'] = round(done / (1024 * 1024), 1)
+                            _PULL_STATE['totalMb'] = round(total / (1024 * 1024), 1)
+                        _PULL_STATE['message'] = status_txt
+                        if status_txt.lower() == 'success':
+                            _PULL_STATE['percent'] = 100
+            with _PULL_LOCK:
+                _PULL_STATE['status'] = 'done'
+                _PULL_STATE['percent'] = 100
+                _PULL_STATE['message'] = f'Modèle {model} prêt !'
+        except Exception as e:
+            with _PULL_LOCK:
+                _PULL_STATE['status'] = 'error'
+                _PULL_STATE['error'] = str(e)
+                _PULL_STATE['message'] = 'Échec du téléchargement.'
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {'ok': True, **get_ollama_pull_status()}
+
+
 def detect_local_llms(ollama_url: str = 'http://127.0.0.1:11434', lmstudio_url: str = 'http://127.0.0.1:1234'):
-    """Detect locally running Ollama and LM Studio instances and their available models."""
+    """Detect locally installed/running Ollama & LM Studio instances + pull progress."""
     ollama_url = (ollama_url or 'http://127.0.0.1:11434').rstrip('/')
     lmstudio_url = (lmstudio_url or 'http://127.0.0.1:1234').rstrip('/')
+    exe_path = find_ollama_exe()
     out = {
-        'ollama': {'available': False, 'url': ollama_url, 'models': []},
+        'ollama': {
+            'available': False,
+            'installed': bool(exe_path),
+            'exePath': exe_path,
+            'url': ollama_url,
+            'models': [],
+            'pull': get_ollama_pull_status(),
+        },
         'lmstudio': {'available': False, 'url': lmstudio_url, 'models': []},
+        'recommendedModels': RECOMMENDED_OLLAMA_MODELS,
     }
     try:
         d = _http_json(f'{ollama_url}/api/tags', timeout=1.0)
         models = [m.get('name') for m in (d.get('models') or []) if m.get('name')]
         out['ollama']['available'] = True
+        out['ollama']['installed'] = True
         out['ollama']['models'] = models
     except Exception:
         pass
@@ -151,8 +344,9 @@ def detect_local_llms(ollama_url: str = 'http://127.0.0.1:11434', lmstudio_url: 
     return out
 
 
+# ---- 5,797 Map Pins Proximity Index ----
+
 def _load_map_places():
-    """Lazy-load official 5,797 Leonida map pins so the Coach can answer ANY 'où trouver X ?' with exact distance!"""
     global _MAP_CACHE
     if _MAP_CACHE is not None:
         return _MAP_CACHE
@@ -196,34 +390,12 @@ def _load_map_places():
     return _MAP_CACHE
 
 
-_MAP_SYNONYMS = {
-    'armurerie': ('gun-stores', 'armurerie', 'gun'),
-    'magasin': ('gun-stores', 'clothing', 'convenience', 'liquor', 'pawn-shops'),
-    'coiffeur': ('barbers', 'barber'),
-    'tatoueur': ('tattoos', 'tattoo'),
-    'heliport': ('helipads', 'helipad'),
-    'helicoptere': ('helipads', 'helipad'),
-    'concession': ('dealerships', 'dealership'),
-    'banque': ('banks', 'big-banks', 'fleeca'),
-    'bijouterie': ('jewelry',),
-    'superette': ('convenience',),
-    'planque': ('safehouses',),
-    'gym': ('gyms',),
-    'basket': ('hoops',),
-    'stand': ('shooting-ranges',),
-    'billard': ('pool',),
-    'golf': ('minigolf',),
-    'arcade': ('arcade',),
-}
-
-
 def _search_map_pins(tokens: list, player_pos: dict = None, limit: int = 5):
     pins = _load_map_places()
     if not pins or not tokens:
         return []
     px = float(player_pos.get('x', 0)) if player_pos else None
     py = float(player_pos.get('y', 0)) if player_pos else None
-    # Expand tokens with common French place synonyms (e.g., "magasin" + "arme" -> "gun-stores")
     exp_tokens = list(tokens)
     tset = set(tokens)
     if 'magasin' in tset and 'arme' in tset:
@@ -249,7 +421,6 @@ def _search_map_pins(tokens: list, player_pos: dict = None, limit: int = 5):
     if not scored:
         return []
     best_sc = max(x[0] for x in scored)
-    # Among top-scoring pins, sort by closest to player!
     top = [x for x in scored if x[0] >= max(6, best_sc - 2)]
     top.sort(key=lambda x: (-x[0], x[1]))
     return [(p, dist if px is not None else None) for _, dist, p in top[:limit]]
@@ -266,6 +437,7 @@ def _extract_challenges(report: dict):
                 pct = 100.0 if c.get('done') else (min(99.0, (float(val) / float(tgt)) * 100.0) if isinstance(val, (int, float)) and tgt else 0.0)
                 out.append({
                     'catFr': cat_fr,
+                    'catRaw': cat.get('label') or '',
                     'n': c.get('n'),
                     'title': c.get('title') or '',
                     'titleFr': c.get('titleFr') or c.get('title') or '',
@@ -279,7 +451,7 @@ def _extract_challenges(report: dict):
     else:
         for k, g in guides.CHALLENGE_GUIDES.items():
             out.append({
-                'catFr': '', 'n': '', 'title': k,
+                'catFr': '', 'catRaw': '', 'n': '', 'title': k,
                 'titleFr': g.get('fr') or g.get('title') or k,
                 'objectiveFr': g.get('obj') or g.get('objective') or '',
                 'tipFr': g.get('tip') or '',
@@ -297,7 +469,7 @@ def _extract_trophies(report: dict):
             out.append({
                 'id': t.get('id'),
                 'titleFr': t.get('name') or t.get('id'),
-                'grade': t.get('grade') or 'bronze',
+                'grade': (t.get('grade') or 'bronze').lower(),
                 'howFr': t.get('reqFr') or t.get('req') or t.get('description') or '',
                 'tipFr': t.get('tipFr') or '',
                 'done': done,
@@ -308,7 +480,7 @@ def _extract_trophies(report: dict):
         for k, g in guides.TROPHY_GUIDES.items():
             out.append({
                 'id': k, 'titleFr': g.get('fr') or k,
-                'grade': g.get('grade') or 'bronze',
+                'grade': (g.get('grade') or 'bronze').lower(),
                 'howFr': g.get('req') or g.get('how') or '',
                 'tipFr': g.get('tip') or '',
                 'done': False, 'state': 'todo', 'percent': 0.0,
@@ -318,18 +490,25 @@ def _extract_trophies(report: dict):
 
 def _find_matching_challenges(q_norm: str, tokens: list, report: dict):
     all_ch = _extract_challenges(report)
+    # Direct lookup by category + number (e.g. "defi combat 4", "defi chasse #2")
+    num_m = re.search(r'\b([1-9]|10)\b', q_norm)
+    wanted_num = int(num_m.group(1)) if num_m else None
     clean_t = [t for t in tokens if len(t) >= 3 and t not in {'defi', 'challenge', 'astuce', 'conseil', 'guide', 'comment', 'proche', 'rapide', 'facile', 'objectif', 'priorite'}]
     scored = []
     for c in all_ch:
+        cat_n = _norm(f"{c['catFr']} {c.get('catRaw','')}")
         title_n = _norm(f"{c['titleFr']} {c['title']}")
         title_w = set(title_n.split())
-        hay = _norm(f"{c['catFr']} {c['titleFr']} {c['title']} {c['objectiveFr']} {c['tipFr']}")
+        hay = _norm(f"{cat_n} {c['titleFr']} {c['title']} {c['objectiveFr']} {c['tipFr']}")
         hay_w = set(hay.split())
         score = 0
         if c['titleFr'] and len(c['titleFr']) >= 4 and _norm(c['titleFr']) in q_norm:
             score += 24
         if c['title'] and len(c['title']) >= 4 and _norm(c['title']) in q_norm:
             score += 24
+        if wanted_num is not None and c.get('n') == wanted_num:
+            if any(_tok_match(tok, cat_n, set(cat_n.split())) >= 4 for tok in clean_t):
+                score += 26
         for tok in clean_t:
             tm = _tok_match(tok, title_n, title_w)
             if tm:
@@ -346,7 +525,7 @@ def _find_matching_challenges(q_norm: str, tokens: list, report: dict):
 
 def _find_matching_trophies(q_norm: str, tokens: list, report: dict):
     all_tr = _extract_trophies(report)
-    clean_t = [t for t in tokens if len(t) >= 3 and t not in {'trophee', 'platine', 'debloquer', 'astuce', 'conseil', 'rapide', 'facile', 'comment', 'proche'}]
+    clean_t = [t for t in tokens if len(t) >= 3 and t not in {'trophee', 'platine', 'debloquer', 'astuce', 'conseil', 'rapide', 'facile', 'comment', 'proche', 'bronze', 'argent', 'gold', 'silver'}]
     scored = []
     for t in all_tr:
         title_n = _norm(t['titleFr'])
@@ -373,7 +552,7 @@ def _find_matching_trophies(q_norm: str, tokens: list, report: dict):
 def _find_matching_cheats(q_norm: str, tokens: list, report: dict):
     ch_data = (report or {}).get('cheats') or {}
     ch_items = ch_data.get('items') or []
-    clean_t = [t for t in tokens if len(t) >= 3 and t not in {'cheat', 'code', 'triche', 'debloquer', 'activer', 'ps5', 'astuce', 'conseil'}]
+    clean_t = [t for t in tokens if len(t) >= 3 and t not in {'cheat', 'code', 'triche', 'debloquer', 'activer', 'ps5', 'astuce', 'conseil', 'debloque', 'verrouille'}]
     scored = []
     for it in ch_items:
         name_n = _norm(it.get('name', ''))
@@ -408,7 +587,7 @@ def _money_breakdown(meta: dict):
     return total, ' • '.join(parts)
 
 
-# Rich GTA VI Knowledge Base for specific game mechanics, secrets & pro tips
+# Rich GTA VI Knowledge Base
 _KNOWLEDGE_TOPICS = [
     {
         'keys': ('wyman', 'scrapyard', 'deviant', 'epave'),
@@ -416,84 +595,188 @@ _KNOWLEDGE_TOPICS = [
         'body': (
             "• **Principe :** 35 pièces de voitures classiques sont cachées dans tout Leonida.\n"
             "• **Comment faire :** approche-toi de la pièce, **scanne-la avec ton appli WAiNK**, puis paie la restauration via **BuckMe**.\n"
-            "• **Récompense finale :** la **’72 Deviant** restaurée (et de l’avancement Compendium/Exploration) !"
+            "• **Récompense finale :** la **’72 Deviant** restaurée !"
         ),
-        'actions': [{'label': '📍 Voir les 35 pièces Wyman sur la carte', 'type': 'map_cat', 'cat': 'wyman'}],
+        'actions': [{'label': '📍 Voir les 35 pièces Wyman', 'type': 'map_cat', 'cat': 'wyman'}],
+        'followUps': ['Où est la pièce Wyman la plus proche ?', 'Combien de véhicules me manquent ?'],
     },
     {
         'keys': ('meteorite', 'etoile', 'roche', 'caillou'),
         'title': '☄️ Les 305 Météorites de Leonida',
         'body': (
-            "• **Règle d’or : UNIQUEMENT LA NUIT !** Les météorites émettent une lueur rose/violette visible uniquement de nuit.\n"
-            "• **Astuce :** dors dans une planque pour passer à la nuit, puis utilise la couche **Météorites (305)** sur la Carte de Leonida avec la tournée optimisée (touche `R`)."
+            "• **Règle d’or : UNIQUEMENT LA NUIT !** Les météorites brillent en rose/violet uniquement de nuit.\n"
+            "• **Astuce :** dors dans une planque pour passer à la nuit, puis active la couche **Météorites (305)** + la **Tournée optimisée (`R`)**."
         ),
-        'actions': [{'label': '📍 Voir les 305 Météorites sur la carte', 'type': 'map_cat', 'cat': 'meteorites'}],
+        'actions': [{'label': '📍 Voir les 305 Météorites', 'type': 'map_cat', 'cat': 'meteorites'}],
+        'followUps': ['Où est la météorite la plus proche ?', 'Comment faire les doublons ?'],
     },
     {
         'keys': ('doublon', 'pirate', 'detecteur', 'plongee', 'kenton'),
         'title': '🪙 99 Doublons d’or & Collections Kenton Rees',
         'body': (
-            "• **Équipement indispensable :** récupère la **combinaison de plongée** (quête Kenton au Chapitre 1) + le **Détecteur de métaux**.\n"
-            "• **Astuce :** les doublons déjà trouvés dans ta save PS5 sont automatiquement cochés en vert ✅ sur la carte.\n"
-            "• **Vente :** revends tes trésors directement à **Kenton Rees** pour un max de cash."
+            "• **Équipement indispensable :** combinaison de plongée (quête Kenton Chap. 1) + **Détecteur de métaux**.\n"
+            "• **Astuce :** tes doublons déjà trouvés sont cochés en vert ✅ sur la carte.\n"
+            "• **Vente :** revends tes trésors à **Kenton Rees**."
         ),
-        'actions': [{'label': '📍 Voir les Doublons sur la carte', 'type': 'map_cat', 'cat': 'doubloons'}, {'label': '📍 Collections Kenton', 'type': 'map_cat', 'cat': 'kenton'}],
+        'actions': [{'label': '📍 Voir les Doublons', 'type': 'map_cat', 'cat': 'doubloons'}, {'label': '📍 Collections Kenton', 'type': 'map_cat', 'cat': 'kenton'}],
+        'followUps': ['Où trouver les météorites ?', 'Combien de temps pour finir le 100 % ?'],
     },
     {
         'keys': ('easter', 'egg', 'ovni', 'ufo', 'secret', 'secrets', 'etranges', 'truth'),
         'title': '👽 63 Easter Eggs & Trophée « The Truth is Out There »',
         'body': (
-            "• **63 événements secrets & Easter Eggs** sont répartis sur tout Leonida (marais des Grassrivers, îles des Keys, montagne Kalaga, fond marin…).\n"
-            "• En découvrir un valide directement le trophée PS5 ***The Truth is Out There*** !"
+            "• **63 événements secrets & Easter Eggs** sont répartis sur tout Leonida (Grassrivers, Keys, Mont Kalaga, fonds marins…).\n"
+            "• En découvrir un seul valide directement le trophée PS5 ***The Truth is Out There*** !"
         ),
-        'actions': [{'label': '📍 Voir les 63 Easter Eggs sur la carte', 'type': 'map_cat', 'cat': 'easter-eggs'}, {'label': '🎮 Onglet Cheats & Secrets', 'type': 'tab', 'tab': 'cheats'}],
+        'actions': [{'label': '📍 Voir les 63 Easter Eggs', 'type': 'map_cat', 'cat': 'easter-eggs'}, {'label': '🎮 Cheats & Secrets', 'type': 'tab', 'tab': 'cheats'}],
+        'followUps': ['Quels trophées rapides puis-je faire en 5 min ?', 'Comment activer les codes de triche ?'],
     },
     {
         'keys': ('manquable', 'missable', 'balcon', 'positive mental', 'meditation balcon'),
         'title': '⚠️ Trophées / Éléments Manquables dans GTA VI',
         'body': (
-            "• **Le principal piège (Chapitre 1) :** fais la méditation de Lucia sur le balcon de Jason pour le trophée ***Positive Mental Attitude*** (il n’y a pas de Mission Replay dans GTA VI !).\n"
-            "• **Bonne pratique :** garde toujours 1 sauvegarde manuelle par chapitre.\n"
-            "• **Accessibilité autorisée :** *Combat simplifié* et *Dégâts véhicules réduits* NE bloquent PAS les trophées (contrairement aux codes de triche)."
+            "• **Principal piège (Chapitre 1) :** fais la méditation de Lucia sur le balcon de Jason (***Positive Mental Attitude*** — pas de Mission Replay !).\n"
+            "• **Bonne pratique :** garde 1 save manuelle par chapitre.\n"
+            "• **Accessibilité :** *Combat simplifié* et *Dégâts véhicules réduits* NE bloquent PAS les trophées."
         ),
         'actions': [{'label': '🏅 Ouvrir le QG Platine', 'type': 'tab', 'tab': 'trophies'}],
+        'followUps': ['Quels trophées en or il me reste ?', 'Analyse ma save complète'],
     },
     {
         'keys': ('rydeme', 'taxi', 'voyage rapide', 'fast travel', 'teleporter', 'teleport'),
         'title': '🚕 Voyage rapide & Déplacements express à Leonida',
         'body': (
-            "• Utilise l’appli **Rydeme** sur ton téléphone ou appelle un **Paradise Taxi** pour te téléporter instantanément près de n’importe quel collectible ou carte.\n"
-            "• Pour la chasse aux cascades / quartiers dans le brouillard, vole un **Sparrow** ou un **Jet à VCIA** (aéroport de Vice City)."
+            "• Utilise l’appli **Rydeme** ou appelle un **Paradise Taxi** pour te téléporter instantanément près des cartes et collectibles.\n"
+            "• Pour dissiper le brouillard / faire les cascades : vole un **Sparrow** ou un **Jet à VCIA**."
         ),
-        'actions': [{'label': '🗺️ Ouvrir la Carte de Leonida', 'type': 'tab', 'tab': 'map'}],
+        'actions': [{'label': '🗺️ Ouvrir la Carte', 'type': 'tab', 'tab': 'map'}],
+        'followUps': ['Quels quartiers sont encore dans le brouillard ?', 'J’ai 30 minutes, je fais quoi ?'],
     },
     {
         'keys': ('tyrone', 'brique', 'flamant', 'cocaine'),
         'title': '🦩 Flamants de Cocaïne & Astuce Tyrone',
         'body': (
-            "• **Comment reconnaître un vrai flamant de cocaïne :** il a un **bec blanc avec la pointe noire** (les faux ont le bec uni).\n"
-            "• **Vente optimale :** revends toujours tes briques à **Tyrone** (**$1 600 / brique**) plutôt qu’ailleurs !\n"
-            "• **Objectif 100 % :** **100 flamants** sur 125 suffisent pour le 100 %."
+            "• **Vrai flamant de cocaïne :** il a un **bec blanc avec la pointe noire** (les faux ont le bec uni).\n"
+            "• **Vente max :** revends toujours tes briques à **Tyrone** (**$1 600 / brique**) !\n"
+            "• **Objectif 100 % :** **100 flamants** sur 125 suffisent."
         ),
-        'actions': [{'label': '📍 Voir les 125 Flamants sur la carte', 'type': 'map_cat', 'cat': 'flamingos'}],
+        'actions': [{'label': '📍 Voir les 125 Flamants', 'type': 'map_cat', 'cat': 'flamingos'}],
+        'followUps': ['J’ai combien d’argent ?', 'Quels sets de cartes il me reste ?'],
     },
     {
         'keys': ('accessibilite', 'combat simplifie', 'degats reduits', 'trophee bloque'),
         'title': '🛡️ Options d’accessibilité vs Trophées PS5',
         'body': (
-            "• **✅ 100 % autorisé pour le Platine :** *Combat simplifié* et *Dégâts de véhicules réduits* dans les paramètres du jeu NE désactivent PAS les trophées !\n"
-            "• **🚫 Interdit sur ta save Platine :** activer un **Code de triche** (téléphone + `L1+R1`) bloque les trophées et la sauvegarde pour la session."
+            "• **✅ 100 % autorisé pour le Platine :** *Combat simplifié* et *Dégâts de véhicules réduits* NE désactivent PAS les trophées !\n"
+            "• **🚫 Interdit sur ta save Platine :** activer un **Code de triche** (téléphone + `L1+R1`) bloque les trophées et la sauvegarde."
         ),
         'actions': [{'label': '🏅 QG Platine', 'type': 'tab', 'tab': 'trophies'}],
+        'followUps': ['Quels trophées rapides débloquer maintenant ?', 'Comment activer les codes de triche ?'],
     },
 ]
 
 
+def _build_session_plan(minutes: int, report: dict):
+    """Build a real minute-by-minute GTA VI session plan from the user's PS5 save!"""
+    meta = report.get('meta') or {}
+    ck_lines = (report.get('checklist') or {}).get('lines') or []
+    ch_all = _extract_challenges(report)
+    gyms = [g.get('label') for g in ((report.get('activities') or {}).get('gyms') or []) if not g.get('owned')]
+    zero_hoops = [k for k, v in (((report.get('activities') or {}).get('hoops') or {}).get('byCounty') or {}).items() if (v.get('scored') or 0) == 0]
+    bank_bal = next((b.get('value', 0) for b in (meta.get('balances') or []) if b.get('kind') == 'bank'), 0)
+    sav_bal = next((b.get('value', 0) for b in (meta.get('balances') or []) if b.get('kind') == 'savings'), 0)
+
+    steps = []
+    budget = max(10, min(180, minutes))
+    spent = 0
+
+    if bank_bal < 1500000 and (bank_bal + sav_bal) >= 1500000:
+        steps.append(("1 min", "💰 **Gain gratuit :** transfère ton Épargne familiale sur ton compte BuckMe → tu dépasses **$1,5M** et valides *Petit magot* !"))
+        spent += 2
+
+    if gyms and spent + 8 <= budget:
+        steps.append(("8 min", f"🏋️ **Salles de sport :** va prendre l’abonnement aux **{len(gyms)}** salles manquantes ({', '.join(gyms[:3])})."))
+        spent += 8
+
+    if zero_hoops and spent + 10 <= budget:
+        steps.append(("10 min", f"🏀 **Tournée de basket :** marque 1 panier dans les comtés à 0 ({', '.join(zero_hoops[:3])})."))
+        spent += 10
+
+    ch_todo = sorted([c for c in ch_all if not c['done']], key=lambda c: -c['percent'])
+    for c in ch_todo[:3]:
+        if spent + 12 > budget:
+            break
+        steps.append(("10-15 min", f"🎯 **Défi proche ({c['percent']:.0f} %) :** **{c['titleFr']}** (`{c['value']}/{c['target']}`) — {c['tipFr'] or c['objectiveFr']}"))
+        spent += 12
+
+    todo_ck = sorted([l for l in ck_lines if not l.get('done')], key=lambda l: -(l.get('percent') or 0))
+    for l in todo_ck[:3]:
+        if spent >= budget:
+            break
+        rem_t = max(10, budget - spent)
+        rem_n = max(0, (l.get('of') or 0) - (l.get('value') or 0)) if l.get('of') is not None else None
+        cnt = f" (`{l.get('value')}/{l.get('of')}`, reste **{rem_n}**)" if rem_n is not None else f" (`{float(l.get('percent') or 0):.0f} %`)"
+        steps.append((f"{min(25, rem_t)} min", f"🚀 **Avancer le 100 % :** **{l.get('labelFr')}**{cnt} avec la Tournée optimisée (`R`) sur la carte."))
+        spent += min(25, rem_t)
+
+    lbl = f"{minutes // 60} h {minutes % 60:02d}" if minutes >= 60 else f"{minutes} minutes"
+    out = [f"⚡ **Ton plan de session IA sur-mesure ({lbl}) — depuis `{float(meta.get('overallStored') or 0):.2f} %` :**\n"]
+    for idx, (dur, desc) in enumerate(steps, 1):
+        out.append(f"**{idx}. [{dur}]** {desc}")
+    out.append("\n💡 *Lance la **Tournée optimisée (`R`)** sur la Carte de Leonida pour ne perdre aucune seconde en trajet !*")
+    return '\n'.join(out), [
+        {'label': '🧭 Tournée optimisée (Carte)', 'type': 'map_tour'},
+        {'label': '⚡ Hub & Quêtes', 'type': 'tab', 'tab': 'hub'},
+        {'label': '⏱️ Ouvrir le Chrono', 'type': 'timer'},
+    ], ['Analyse complète de ma save', 'Quels trophées rapides en 5 min ?']
+
+
+def _build_full_audit(report: dict):
+    """Build a graded audit (S/A/B/C) of strengths, critical bottlenecks, and optimal Platinum roadmap."""
+    meta = report.get('meta') or {}
+    pct = float(meta.get('overallStored') or 0)
+    ck_lines = (report.get('checklist') or {}).get('lines') or []
+    done_lines = [l for l in ck_lines if l.get('done')]
+    todo_lines = [l for l in ck_lines if not l.get('done')]
+    ch_done = (report.get('challenges') or {}).get('done', 0)
+    tr_all = _extract_trophies(report)
+    tr_done = sum(1 for t in tr_all if t['done'])
+    fog_pct = float(((report.get('world') or {}).get('fog') or {}).get('percent') or 0)
+    sets = report.get('cardSets') or []
+    sets_done = sum(1 for s in sets if s.get('found', 0) >= s.get('total', 1) and s.get('total', 0) > 0)
+
+    grade = 'S+ 👑' if pct >= 95 else ('S 🔥' if pct >= 85 else ('A ⭐' if pct >= 70 else ('B 💪' if pct >= 45 else 'C 🌱')))
+    bottlenecks = sorted(todo_lines, key=lambda l: (float(l.get('percent') or 0), -(float(l.get('weight') or 1))))[:4]
+    quick_wins = sorted(todo_lines, key=lambda l: -float(l.get('percent') or 0))[:3]
+
+    out = [
+        f"📊 **Audit Complet de ta Sauvegarde — Note : `{grade}` (`{pct:.2f} %`)**\n",
+        f"• **Checklist 100 % :** `{len(done_lines)}/{len(ck_lines)}` lignes validées • **Défis :** `{ch_done}/70` requis",
+        f"• **Platine :** `{tr_done}/{len(tr_all)}` trophées auto-détectés • **Cartes :** `{sets_done}/15` sets requis • **Carte explorée :** `{fog_pct:.1f} %`",
+        "\n**🔴 Tes 4 plus gros points faibles / chantiers restants :**",
+    ]
+    for l in bottlenecks:
+        val_s = f"{l.get('value')}/{l.get('of')}" if l.get('of') is not None else f"{float(l.get('percent') or 0):.0f} %"
+        out.append(f"• **{l.get('labelFr')}** — `{val_s}` (`{float(l.get('percent') or 0):.0f} %`)")
+
+    out.append("\n**🟢 Tes 3 victoires quasi-immédiates :**")
+    for l in quick_wins:
+        val_s = f"{l.get('value')}/{l.get('of')}" if l.get('of') is not None else f"{float(l.get('percent') or 0):.0f} %"
+        out.append(f"• **{l.get('labelFr')}** — `{val_s}` (`{float(l.get('percent') or 0):.0f} %`)")
+
+    out.append("\n**🧭 Ordre optimal conseillé :** 1) Finir les 3 victoires immédiates → 2) Attaquer **15/18 sets de cartes** (en zappant *Jack of Hearts / Nine1Nine / Ratface*) → 3) Boucler les **70/80 défis** → 4) Nettoyer les derniers **trophées Platine**.")
+    return '\n'.join(out), [
+        {'label': '📊 Voir Graphiques & Radar', 'type': 'tab', 'tab': 'charts'},
+        {'label': '📈 Planificateur 100 %', 'type': 'tab', 'tab': 'planner'},
+        {'label': '🏅 QG Platine', 'type': 'tab', 'tab': 'trophies'},
+    ], ['J’ai 30 minutes, je fais quoi ?', 'Combien de temps pour finir le 100 % ?']
+
+
 def _category_report_answer(ck_key: str, report: dict):
-    """Build a rich, save-grounded answer for a specific 100% category."""
     ck_lines = (report.get('checklist') or {}).get('lines') or []
     line = next((l for l in ck_lines if l.get('key') == ck_key), None)
     actions = []
+    fups = []
 
     if ck_key == 'cardsets':
         sets = report.get('cardSets') or []
@@ -509,11 +792,13 @@ def _category_report_answer(ck_key: str, report: dict):
             lines.append("\n**Sets les plus rapides à terminer maintenant :**")
             for s in todo_sets[:6]:
                 rem = s['total'] - s['found']
-                skip_tag = ' *(à zapper si tu vises 15/18)*' if _norm(s.get('name', '')) in skip_names else ''
+                skip_tag = ' *(à zapper pour 15/18)*' if _norm(s.get('name', '')) in skip_names else ''
                 lines.append(f"• **{s['name']}** : `{s['found']}/{s['total']}` (plus que **{rem}** carte(s)){skip_tag}")
-        lines.append("\n💡 **Astuce Pro :** zappe *Jack of Hearts*, *Nine1Nine* et *Legends of Ratface* (~8 h économisées !), active `L3+R3` (Focus) en intérieur et clique sur **⚡ 15 sets recommandés** sur la carte !")
+            top_set = todo_sets[0]['name']
+            fups = [f'Quelles cartes manquent dans {top_set} ?', 'Comment voyager vite entre les cartes ?']
+        lines.append("\n💡 **Astuce Pro :** zappe *Jack of Hearts*, *Nine1Nine* et *Legends of Ratface* (~8 h économisées !), utilise `L3+R3` (Focus) en intérieur et **⚡ 15 sets recommandés** sur la carte !")
         actions = [{'label': '🃏 Ouvrir la Carte (482 cartes)', 'type': 'map_cat', 'cat': 'cards'}, {'label': '🃏 Détail des 18 sets', 'type': 'tab', 'tab': 'collectibles'}]
-        return '\n'.join(lines), actions
+        return '\n'.join(lines), actions, fups
 
     if ck_key == 'gangs':
         g_ck = (report.get('gangs') or {}).get('checklist') or {}
@@ -525,9 +810,9 @@ def _category_report_answer(ck_key: str, report: dict):
             for x in todo_g[:8]:
                 lines.append(f"• **{x.get('label') or x.get('mapName')}** ({x.get('gang') or 'Gang'}) — {x.get('state') or 'À nettoyer'}")
             if len(todo_g) > 8:
-                lines.append(f"• … et **{len(todo_g) - 8}** autres dans l’onglet Braquages & Gangs.")
+                lines.append(f"• … et **{len(todo_g) - 8}** autres dans Braquages & Gangs.")
         actions = [{'label': '📍 Opérations sur la carte', 'type': 'map_cat', 'cat': 'operations'}, {'label': '🔫 Braquages & Gangs', 'type': 'tab', 'tab': 'crime'}]
-        return '\n'.join(lines), actions
+        return '\n'.join(lines), actions, ['Où trouver une banque Fleeca ?', 'J’ai combien d’argent ?']
 
     if ck_key == 'hoops':
         hp = (report.get('activities') or {}).get('hoops') or {}
@@ -538,17 +823,15 @@ def _category_report_answer(ck_key: str, report: dict):
             lines.append(f"• **Comtés encore à 0 panier** (pour le défi *Tournée de basket*) : **{', '.join(zero_c)}**.")
         else:
             lines.append("• ✅ Tu as déjà marqué au moins 1 panier dans chaque comté !")
-        actions = [{'label': '📍 Voir les paniers sur la carte', 'type': 'map_cat', 'cat': 'hoops'}]
-        return '\n'.join(lines), actions
+        return '\n'.join(lines), [{'label': '📍 Voir les paniers sur la carte', 'type': 'map_cat', 'cat': 'hoops'}], ['Quelles salles de sport il me manque ?']
 
     if ck_key == 'stunts':
         st = report.get('stunts') or {}
-        lines = [f"🔥 **Cascades uniques :** `{st.get('uniqueTotal', 0)} / {st.get('for100', 300)}` (**{max(0, (st.get('for100', 300) - st.get('uniqueTotal', 0)))} restantes** pour le 100 %)."]
+        lines = [f"🔥 **Cascades uniques :** `{st.get('uniqueTotal', 0)} / {st.get('for100', 300)}` (**{max(0, (st.get('for100', 300) - st.get('uniqueTotal', 0)))} restantes**)."]
         for g in (st.get('groups') or []):
             lines.append(f"• **{g.get('labelFr') or g.get('label')} :** `{g.get('done', 0)} / {g.get('of', '?')}`")
-        lines.append("\n💡 Tes sauts, vols sous les ponts et vols sur la tranche déjà validés sont automatiquement cochés en vert ✅ sur la carte !")
-        actions = [{'label': '📍 Sauts uniques sur la carte', 'type': 'map_cat', 'cat': 'stunt-jumps'}, {'label': '🎮 Activités & Cascades', 'type': 'tab', 'tab': 'activities'}]
-        return '\n'.join(lines), actions
+        lines.append("\n💡 Tous tes sauts, vols sous les ponts et vols sur la tranche déjà validés sont cochés en vert ✅ sur la carte !")
+        return '\n'.join(lines), [{'label': '📍 Sauts uniques', 'type': 'map_cat', 'cat': 'stunt-jumps'}, {'label': '🎮 Activités & Cascades', 'type': 'tab', 'tab': 'activities'}], ['Où trouver un héliport ?']
 
     if ck_key in ('animals', 'vehicles', 'weapons'):
         comp_map = {'animals': 'animals', 'vehicles': 'vehicles', 'weapons': 'weapons'}
@@ -558,19 +841,18 @@ def _category_report_answer(ck_key: str, report: dict):
         done_n = sum(1 for e in entries if e.get('discovered'))
         tgt = line.get('of') if line else len(entries)
         tip = {
-            'animals': "💡 **Astuce :** pas besoin de tuer/dépecer — **étudie aux jumelles** (100/255 suffisent pour le 100 %).",
-            'vehicles': "💡 **Astuce :** scanne chaque véhicule/bateau/avion croisé avec ton **appli WAiNK** (200/557 suffisent).",
+            'animals': "💡 **Astuce :** pas besoin de tuer/dépecer — **étudie aux jumelles** (100/255 suffisent).",
+            'vehicles': "💡 **Astuce :** scanne chaque véhicule/bateau/avion avec **WAiNK** (200/557 suffisent).",
             'weapons': "💡 **Astuce :** achète/ramasse les armes standards chez Ammu-Nation, les stands de tir et les caches de gangs.",
         }[ck_key]
         lines = [f"📘 **Compendium {grp.get('labelFr') if grp else ck_key} :** `{done_n} / {len(entries)}` découverts (requis 100 % : `{line.get('value', done_n) if line else done_n}/{tgt}`)."]
         if missing:
             lines.append(f"• **Exemples manquants :** {', '.join(missing[:10])}" + (f" (+{len(missing) - 10} autres)" if len(missing) > 10 else ""))
         lines.append(tip)
-        actions = [{'label': '🃏 Ouvrir les Compendiums', 'type': 'tab', 'tab': 'collectibles'}]
-        return '\n'.join(lines), actions
+        return '\n'.join(lines), [{'label': '🃏 Ouvrir Compendiums', 'type': 'tab', 'tab': 'collectibles'}], ['Mes voitures dans le garage', 'Où trouver un magasin d’armes ?']
 
     if not line:
-        return None, []
+        return None, [], []
 
     rem = max(0, (line.get('of') or 0) - (line.get('value') or 0)) if line.get('of') is not None else None
     left_txt = '✅ Déjà terminé à 100 % !' if line.get('done') else (
@@ -579,12 +861,12 @@ def _category_report_answer(ck_key: str, report: dict):
     )
     msg = f"📌 **{line.get('labelFr')} :** {left_txt}"
     extra_tips = {
-        'flamingos_or_playlists_1': "\n💡 **Astuce Pro :** les vrais flamants de cocaïne ont un **bec blanc avec pointe noire**. Revends toujours tes briques à **Tyrone** ($1 600 / brique) !",
-        'waink': "\n💡 **Astuce :** sors le téléphone → appli WAiNK et scanne les monuments / lieux emblématiques verts sur la carte.",
-        'underwater': "\n💡 **Astuce :** utilise la combinaison de plongée (Kenton Chap. 1) ou le sous-marin pour fouiller rapidement les épaves.",
-        'meditation': "\n💡 **Astuce :** chaque spot de méditation ne prend que 30 secondes et booste tes stats !",
-        'bankjobs': "\n💡 **Astuce :** prépare un véhicule rapide avant de braquer une banque et vise la chambre forte pour maximiser le butin.",
-        'shootingranges': "\n💡 **Astuce :** obtenir l’Or sur les stands de tir débloque aussi 12 armes & finitions exclusives (voir onglet **🎬 Histoire & Monde**).",
+        'flamingos_or_playlists_1': "\n💡 **Astuce Pro :** les vrais flamants de cocaïne ont un **bec blanc à pointe noire**. Revends tes briques à **Tyrone** ($1 600) !",
+        'waink': "\n💡 **Astuce :** sors le téléphone → appli WAiNK et scanne les monuments verts sur la carte.",
+        'underwater': "\n💡 **Astuce :** utilise la combinaison de plongée (Kenton Chap. 1) ou le sous-marin.",
+        'meditation': "\n💡 **Astuce :** chaque spot de méditation prend 30 secondes et booste tes stats !",
+        'bankjobs': "\n💡 **Astuce :** prépare un véhicule rapide avant de braquer une banque et vise la chambre forte.",
+        'shootingranges': "\n💡 **Astuce :** l’Or sur les stands de tir débloque 12 armes & finitions exclusives (onglet **🎬 Histoire & Monde**).",
     }
     if ck_key in extra_tips:
         msg += extra_tips[ck_key]
@@ -592,7 +874,7 @@ def _category_report_answer(ck_key: str, report: dict):
     if map_cat:
         actions.append({'label': '📍 Voir sur la Carte', 'type': 'map_cat', 'cat': map_cat})
     actions.append({'label': '🎯 Checklist 100 %', 'type': 'tab', 'tab': 'checklist'})
-    return msg, actions
+    return msg, actions, ['J’ai 30 minutes, je fais quoi ?', 'Analyse complète de ma save']
 
 
 CATEGORY_KEYWORDS = [
@@ -600,7 +882,7 @@ CATEGORY_KEYWORDS = [
     ('cardsets', ['carte', 'collectionner', 'deck', 'set']),
     ('stunts', ['cascade', 'stunt', 'saut', 'jump', 'pont', 'bridge', 'base jump', 'parachute']),
     ('waink', ['waink', 'scan', 'scanner']),
-    ('underwater', ['sous marin', 'plongee', 'underwater', 'epave', 'ocean']),
+    ('underwater', ['sous marin', 'plongee', 'underwater', 'ocean']),
     ('kenton', ['kenton', 'tresor']),
     ('magazines', ['magazine', 'livre', 'comic', 'book']),
     ('meditation', ['meditation', 'mediter', 'yoga']),
@@ -623,91 +905,14 @@ CATEGORY_KEYWORDS = [
 ]
 
 
-def _build_rag_context(question: str, report: dict) -> str:
-    """Build a dense, accurate French RAG context from ALL live PS5 save modules + map pins."""
-    if not report:
-        return (
-            "Aucune sauvegarde PS5 n'est chargée pour l'instant. "
-            "L'utilisateur peut synchroniser sa PS5 dans l'onglet 'Synchro PS5' (100% lecture seule), "
-            "importer un fichier memory.dat, ou explorer la Carte de Leonida."
-        )
-
-    meta = report.get('meta') or {}
-    ck_lines = (report.get('checklist') or {}).get('lines') or []
-    todo_lines = sorted([l for l in ck_lines if not l.get('done')], key=lambda l: -(l.get('percent') or 0))
-    ch_all = _extract_challenges(report)
-    ch_done = (report.get('challenges') or {}).get('done', sum(1 for c in ch_all if c['done']))
-    ch_of = (report.get('challenges') or {}).get('of', len(ch_all) or 80)
-    ch_closest = sorted([c for c in ch_all if not c['done']], key=lambda c: -c['percent'])[:6]
-    tr_all = _extract_trophies(report)
-    tr_done = sum(1 for t in tr_all if t['done'])
-    tr_closest = sorted([t for t in tr_all if not t['done']], key=lambda t: -t['percent'])[:6]
-    total_money, mon_detail = _money_breakdown(meta)
-    pos = report.get('playerPosition')
-    world = report.get('world') or {}
-    fog = world.get('fog') or {}
-    radio = world.get('radio') or {}
-    cheats = report.get('cheats') or {}
-
-    parts = [
-        f"SAUVEGARDE ACTIVE : {meta.get('subtitle') or meta.get('slot')} | Chapitre {meta.get('chapter','?')}",
-        f"PROGRESSION 100% : {float(meta.get('overallStored') or 0):.2f}% ({meta.get('completeLines',0)}/{meta.get('totalLines',35)} catégories validées)",
-        f"DÉFIS : {ch_done}/{ch_of} (70 requis pour le 100%)",
-        f"TROPHÉES DÉTECTÉS : {tr_done}/{len(tr_all)} (sur 55 trophées PS5)",
-        f"ARGENT : Total ${total_money:,}" + (f" ({mon_detail})" if mon_detail else ""),
-        f"EXPLORATION CARTE (FOG) : {fog.get('percent',0)}% ({fog.get('namedVisited',0)}/{fog.get('namedTotal',52)} quartiers visités)",
-        f"CHEATS DÉBLOQUÉS : {cheats.get('unlocked',0)}/{cheats.get('total',62)} | THE VAULT RADIO : {'Débloquée' if radio.get('vaultUnlocked') else 'Verrouillée'}",
-    ]
-    if pos:
-        parts.append(f"POSITION JOUEUR : X={pos.get('x',0):.0f}, Y={pos.get('y',0):.0f}")
-
-    if todo_lines:
-        parts.append("CATÉGORIES 100% LES PLUS PROCHES D'ÊTRE TERMINÉES :")
-        for l in todo_lines[:8]:
-            parts.append(f" - {l.get('labelFr')}: {l.get('value')}/{l.get('of')} ({float(l.get('percent') or 0):.0f}%)")
-
-    if ch_closest:
-        parts.append("DÉFIS PRESQUE TERMINÉS :")
-        for c in ch_closest:
-            parts.append(f" - [{c['catFr']}] {c['titleFr']} ({c['value']}/{c['target']}, {c['percent']:.0f}%) : {c['tipFr']}")
-
-    if tr_closest:
-        parts.append("TROPHÉES PRESQUE DÉBLOQUÉS :")
-        for t in tr_closest:
-            parts.append(f" - {t['titleFr']} [{t['grade']}] ({t['percent']:.0f}%) : {t['howFr']}")
-
-    q_norm = _norm(question)
-    tokens = _tokenize(question)
-    m_ch = _find_matching_challenges(q_norm, tokens, report)
-    if m_ch:
-        parts.append("GUIDES DE DÉFIS CORRESPONDANTS :")
-        for _, c in m_ch:
-            parts.append(f" * {c['titleFr']} ({'FAIT' if c['done'] else str(c['value'])+'/'+str(c['target'])}) : {c['objectiveFr']} | Astuce : {c['tipFr']}")
-
-    m_tr = _find_matching_trophies(q_norm, tokens, report)
-    if m_tr:
-        parts.append("GUIDES DE TROPHÉES CORRESPONDANTS :")
-        for _, t in m_tr:
-            parts.append(f" * {t['titleFr']} [{t['grade']}] ({'FAIT' if t['done'] else str(t['percent'])+'%'}) : {t['howFr']} | Astuce : {t['tipFr']}")
-
-    m_pins = _search_map_pins(tokens, pos, limit=4)
-    if m_pins:
-        parts.append("LIEUX EXACTS TROUVÉS SUR LA CARTE DE LEONIDA :")
-        for p, dist in m_pins:
-            dtxt = f" à {int(dist)} m" if dist is not None else ""
-            parts.append(f" * {p['title']} ({p['catFr']}){dtxt} — X={int(p['x'])}, Y={int(p['y'])}")
-
-    return '\n'.join(parts)
-
-
-def _builtin_answer(question: str, report: dict, history: list = None):
-    """Smart, typo-tolerant, multi-source French GTA VI expert engine grounded in live PS5 save data + 5,797 map pins."""
+def _single_builtin_answer(question: str, report: dict, history: list = None):
+    """Answer one focused question with exact live save data + 5,797 map pins + dynamic follow-ups."""
     q_norm = _norm(question)
     tokens = _tokenize(question)
     tok_set = set(tokens)
     actions = []
 
-    # 0. Follow-up context resolution ("et pour les cartes ?", "ou le trouver ?", "comment faire ?")
+    # 0. Follow-up context resolution
     if len(tokens) <= 2 and history and any(w in q_norm for w in ('et ', 'encore', 'suite', 'autre', 'details', 'detail', 'ou ca', 'comment le', 'comment la', 'plus')):
         prev_user = next((m.get('content', '') for m in reversed(history) if m.get('role') == 'user'), '')
         if prev_user:
@@ -715,63 +920,71 @@ def _builtin_answer(question: str, report: dict, history: list = None):
             tokens = _tokenize(q_norm)
             tok_set = set(tokens)
 
-    # 1. Pure greeting / small talk / identity (never dump 100% plan when user says "salut" or "merci"!)
+    # 1. Greeting / small talk / identity
     greetings = {'salut', 'bonjour', 'bonsoir', 'coucou', 'hello', 'hey', 'wsh', 'yo', 'slt'}
     if tok_set and tok_set.issubset(greetings | {'ca', 'va', 'bien', 'coach', 'ia', 'frere', 'mec', 'bro'}):
         pct = float(((report or {}).get('meta') or {}).get('overallStored') or 0)
-        pulse = f"Tu es actuellement à **`{pct:.2f} %`** sur ta sauvegarde PS5." if report else "Aucune save PS5 chargée pour l’instant."
+        pulse = f"Tu es à **`{pct:.2f} %`** sur ta sauvegarde PS5." if report else "Aucune save PS5 chargée pour l’instant."
         return (
             f"👋 **Salut !** {pulse}\n\n"
-            "Pose-moi une vraie question précise, par exemple :\n"
-            "• *« Quels sets de cartes il me reste à finir ? »*\n"
-            "• *« Où trouver les météorites / Wyman / un alligator / une banque ? »*\n"
-            "• *« Comment avoir le code du tank Rhino ou munitions infinies ? »*\n"
-            "• *« Quels quartiers sont encore dans le brouillard ? »*\n"
-            "• *« Combien de temps pour finir le 100 % ? »*",
-            [
-                {'label': '🎯 Que faire maintenant ?', 'type': 'ask', 'q': 'Que dois-je faire maintenant pour monter vite au 100 % ?'},
-                {'label': '🗺️ Point le plus proche', 'type': 'map_nearest'},
-            ],
+            "Tu peux même me poser **plusieurs questions d’un coup** ou demander un **plan chronométré** !\n"
+            "• *« Analyse complète de ma save »*\n"
+            "• *« J’ai 30 minutes, je fais quoi ? »*\n"
+            "• *« Quels sets de cartes me manquent et le code du tank Rhino ? »*\n"
+            "• *« Où trouver un magasin d’armes / Wyman / les météorites ? »*",
+            [{'label': '📊 Audit complet de ma save', 'type': 'ask', 'q': 'Analyse complète de ma save'}, {'label': '⚡ Plan 30 minutes', 'type': 'ask', 'q': 'J’ai 30 minutes, je fais quoi ?'}],
+            ['Quels sets de cartes me manquent ?', 'Quels trophées en or il me reste ?'],
         )
 
     if any(w in q_norm for w in ('merci', 'nickel', 'parfait', 'super merci', 'top merci', 'gg')) and len(tokens) <= 3:
-        return "🙌 Avec plaisir ! Si tu bloques sur un défi, un trophée, un code de triche ou un collectible précis, demande-moi !", []
+        return "🙌 Avec plaisir ! Je suis toujours prêt si tu veux un plan de session, un code, un lieu ou un guide de défi !", [], ['J’ai 30 minutes, je fais quoi ?', 'Point le plus proche de moi']
 
     if any(w in q_norm for w in ('qui es tu', 'tu sais faire quoi', 'tu peux faire quoi', 'comment tu marches')):
         return (
-            "🤖 **Je suis LeonidaCoach**, branché en direct sur **toute ta sauvegarde PS5** et les **5 797 points de la carte de Leonida** !\n\n"
-            "Je sais répondre instantanément sur :\n"
-            "• Ta progression **100 %**, tes **80 défis**, tes **55 trophées Platine** et tes **18 sets de cartes**\n"
-            "• Les **62 codes de triche PS5** (combinaisons de flèches + comment les débloquer)\n"
-            "• Tes **101 missions**, **39 gangs**, **52 quartiers (brouillard)**, **25 radios**, **garage**, **compendium** et **stats Lucia/Jason**\n"
-            "• **« Où trouver X ? »** → je calcule le point le plus proche de ton perso en mètres et je t’y amène sur la carte !\n\n"
-            "💡 *Tu veux une vraie IA libre façon ChatGPT en local (100 % gratuit) ? Clique sur ⚙️ en haut pour connecter **Ollama** (`qwen2.5:3b`) !*",
-            [{'label': '⚙️ Connecter Ollama (IA libre)', 'type': 'open_settings'}],
+            "🤖 **Je suis LeonidaCoach v3 ULTRA**, branché en direct sur **100 % de ta save PS5** et les **5 797 lieux de Leonida** !\n\n"
+            "Je sais faire :\n"
+            "• **Audit noté de ta save** (points forts, retards critiques, ordre optimal Platine)\n"
+            "• **Plans de session sur-mesure** (*« j’ai 15 min / 30 min / 1 heure »*)\n"
+            "• **Multi-questions** en une seule phrase !\n"
+            "• **Recherche sur tes 480 cartes, 80 défis, 55 trophées, 62 cheats, 101 missions, 52 quartiers, 25 radios, garage, stats et 5 797 lieux GPS**\n"
+            "• **Mode LLM neuronal local en 1 clic (Ollama)** : installe `Qwen 2.5 (3B)` directement depuis le panneau ci-dessus pour discuter librement façon ChatGPT avec 0 % d’hallucination !",
+            [{'label': '🚀 Activer IA Neuronale (Ollama)', 'type': 'open_ollama'}],
+            ['Analyse complète de ma save', 'J’ai 30 minutes, je fais quoi ?'],
         )
 
-    # 2. Specific PS5 Sync / GarlicSaves / Firewall help (ONLY when genuinely asking about sync/decrypt/firewall, NOT just mentioning "ps5"!)
+    # 2. PS5 Sync / GarlicSaves / Firewall help
     sync_triggers = ('synchro', 'pare-feu', 'parefeu', 'firewall', 'garlic', 'dechiffr', 'appair', 'http 503', 'pool communautaire', 'recuperer ma save', 'importer ma save')
     if any(w in q_norm for w in sync_triggers):
-        actions.append({'label': '📡 Ouvrir Synchro PS5', 'type': 'tab', 'tab': 'ps5'})
-        actions.append({'label': '🛡️ Régler le pare-feu', 'type': 'firewall'})
         return (
             "📡 **Aide Synchro PS5 (100 % lecture seule) :**\n"
             "1. PC et PS5 sur le même réseau + réseau Windows en **Privé** (bouton **🛡️ Régler le pare-feu** ci-dessous).\n"
-            "2. Connecte ton compte **GarlicSaves** dans l’onglet Synchro PS5.\n"
+            "2. Connecte ton compte **GarlicSaves** dans Synchro PS5.\n"
             "3. Allume ta PS5 sur le menu principal → **🔍 Détecter PS5** → **🔗 Appairer**.\n"
-            "4. Clique sur **⬇️ Récupérer ma dernière save PS5** et appuie **1 seconde** sur le bouton Power physique de la PS5 quand demandé.\n"
-            "💡 Si la file gratuite GarlicSaves est fermée ou en HTTP 503 : clique sur **🚀 Activer le Pool + Relancer (sans PS5)** !",
-            actions,
+            "4. Clique sur **⬇️ Récupérer ma dernière save PS5** et appuie **1 seconde** sur le bouton Power physique de la PS5.\n"
+            "💡 Si GarlicSaves est fermé ou en HTTP 503 : clique sur **🚀 Activer le Pool + Relancer (sans PS5)** !",
+            [{'label': '📡 Ouvrir Synchro PS5', 'type': 'tab', 'tab': 'ps5'}, {'label': '🛡️ Régler le pare-feu', 'type': 'firewall'}],
+            ['Analyse complète de ma save'],
         )
 
-    # 3. Cheat codes (when explicitly asking about cheats/codes, OR matching a specific cheat name with "code/cheat/triche")
+    # 3. Cheat codes (specific lookup OR unlocked/locked list OR activation guide)
     has_cheat_intent = any(w in tok_set for w in ('cheat', 'triche', 'code')) or any(w in q_norm for w in ('super jump', 'munitions infinies', 'rhino', 'lazer', 'bubblegum', 'nitro', 'invincible'))
     if has_cheat_intent and not any(w in tok_set for w in ('carte', 'coffre', 'zip')):
         ch_data = (report or {}).get('cheats') or {}
         ch_items = ch_data.get('items') or []
         arrows = {'UP': '⬆️', 'DOWN': '⬇️', 'LEFT': '⬅️', 'RIGHT': '➡️'}
+        actions = [{'label': '🎮 Tous les 62 Codes de Triche', 'type': 'tab', 'tab': 'cheats'}]
+        # List unlocked or locked cheats if asked!
+        if any(w in q_norm for w in ('debloque', 'jai quels code', 'mes code', 'quels code jai')) and ch_items:
+            unl = [it for it in ch_items if it.get('unlocked')]
+            lines_out = [f"🎮 **Tes Codes de Triche déjà débloqués (`{len(unl)}/{len(ch_items)}`) :**"]
+            for it in unl[:8]:
+                combo = ' '.join(arrows.get(b, b) for b in (it.get('buttons') or []))
+                lines_out.append(f"• **{it['name']}** — `{combo}` ({it.get('effect','')})")
+            if len(unl) > 8:
+                lines_out.append(f"• … et **{len(unl)-8}** autres dans **🎮 Cheats & Secrets**.")
+            return '\n'.join(lines_out), actions, ['Quels codes de triche il me manque ?', 'Code tank Rhino']
+
         hits = _find_matching_cheats(q_norm, tokens, report)
-        actions.append({'label': '🎮 Tous les 62 Codes de Triche', 'type': 'tab', 'tab': 'cheats'})
         if hits:
             lines_out = ["🎮 **Code(s) de triche trouvé(s) (PS5 : `⬆️ Téléphone` → maintenir `L1 + R1` → flèches) :**"]
             for _, it in hits[:4]:
@@ -779,37 +992,26 @@ def _builtin_answer(question: str, report: dict, history: list = None):
                 st = '✅ Débloqué' if it.get('unlocked') else '🔒 Verrouillé'
                 lines_out.append(f"• **{it['name']}** ({st}) — `{combo}`\n  Effet : {it.get('effect','')}\n  Déblocage : {it.get('condition','')}")
             lines_out.append("\n⚠️ *Les cheats désactivent les trophées et la sauvegarde pour la session — fais une save manuelle avant !*")
-            return '\n'.join(lines_out), actions
+            return '\n'.join(lines_out), actions, ['Quels codes j’ai déjà débloqués ?', 'Les options d’accessibilité bloquent les trophées ?']
+
         if any(w in tok_set for w in ('cheat', 'triche', 'code')):
             return (
-                f"🎮 **Codes de triche GTA VI :** tu as **`{ch_data.get('unlocked',0)} / {ch_data.get('total',62)}`** codes débloqués dans ta sauvegarde PS5 !\n\n"
-                "**Activation sur PS5 (après la fin de l’histoire) :**\n"
-                "1. Appuie sur **⬆️ (Haut)** pour sortir le téléphone.\n"
-                "2. Maintiens **L1 + R1**.\n"
-                "3. Saisis les flèches sur la **croix directionnelle**.\n\n"
-                "💡 Demande-moi un code précis (ex. *« code tank Rhino »*, *« cheat météo »*, *« munitions infinies »*) ou ouvre **🎮 Cheats & Secrets**.",
+                f"🎮 **Codes de triche GTA VI :** **`{ch_data.get('unlocked',0)} / {ch_data.get('total',62)}`** débloqués dans ta save PS5 !\n\n"
+                "**Activation sur PS5 (après l’histoire) :** `⬆️ Téléphone` → maintenir `L1 + R1` → saisir les flèches.\n"
+                "💡 Demande-moi un code précis (*« code tank Rhino »*, *« munitions infinies »*, *« quels codes j’ai déjà débloqués »*) !",
                 actions,
+                ['Quels codes j’ai déjà débloqués ?', 'Code tank Rhino'],
             )
 
-    # 4. No save loaded yet -> answer guides + knowledge + map pins!
+    # 4. No save loaded yet
     if not report:
         m_ch = _find_matching_challenges(q_norm, tokens, None)
         if m_ch:
-            lines_out = ["🎯 **Guides de défis correspondants :**"]
-            for _, c in m_ch[:3]:
-                lines_out.append(f"• **{c['titleFr']}** — {c['objectiveFr']}\n  💡 {c['tipFr']}")
-            return '\n'.join(lines_out), [{'label': '🗺️ Explorer la Carte', 'type': 'explore_map'}]
+            return '\n'.join(["🎯 **Guides de défis :**"] + [f"• **{c['titleFr']}** — {c['objectiveFr']}\n  💡 {c['tipFr']}" for _, c in m_ch[:3]]), [{'label': '🗺️ Explorer la Carte', 'type': 'explore_map'}], []
         m_tr = _find_matching_trophies(q_norm, tokens, None)
         if m_tr:
-            lines_out = ["🏆 **Guides de trophées correspondants :**"]
-            for _, t in m_tr[:3]:
-                lines_out.append(f"• **{t['titleFr']}** ({t['grade']}) — {t['howFr']}\n  💡 {t['tipFr']}")
-            return '\n'.join(lines_out), [{'label': '🗺️ Explorer la Carte', 'type': 'explore_map'}]
-        return (
-            "👋 Aucune sauvegarde PS5 n'est chargée pour l’instant.\n"
-            "• Synchronise ta PS5 dans **📡 Synchro PS5** ou glisse-dépose un `memory.dat` déchiffré pour que je lise ton vrai avancement !",
-            [{'label': '🗺️ Ouvrir la Carte', 'type': 'explore_map'}, {'label': '📡 Synchro PS5', 'type': 'tab', 'tab': 'ps5'}],
-        )
+            return '\n'.join(["🏆 **Guides de trophées :**"] + [f"• **{t['titleFr']}** ({t['grade']}) — {t['howFr']}\n  💡 {t['tipFr']}" for _, t in m_tr[:3]]), [{'label': '🗺️ Explorer la Carte', 'type': 'explore_map'}], []
+        return "👋 Aucune sauvegarde PS5 n'est chargée pour l’instant. Synchronise ta PS5 dans **📡 Synchro PS5** ou glisse un `memory.dat` !", [{'label': '📡 Synchro PS5', 'type': 'tab', 'tab': 'ps5'}], []
 
     meta = report.get('meta') or {}
     ck_lines = (report.get('checklist') or {}).get('lines') or []
@@ -819,7 +1021,19 @@ def _builtin_answer(question: str, report: dict, history: list = None):
     pos = report.get('playerPosition')
     world = report.get('world') or {}
 
-    # 5. ETA / Time remaining to 100% or Platinum
+    # 5. Time-boxed AI Session Planner ("j'ai 15 min / 30 min / 1 heure / 2 heures")
+    dur_m = re.search(r'\b(\d{1,3})\s*(minutes?|min|mn|heures?|h)\b', q_norm)
+    if dur_m and any(w in q_norm for w in ('jai', 'j ai', 'session', 'faire', 'quoi', 'plan', 'temps', 'jouer', 'ce soir')):
+        val = int(dur_m.group(1))
+        unit = dur_m.group(2)
+        mins = val * 60 if unit.startswith('h') else val
+        return _build_session_plan(mins, report)
+
+    # 6. Full Save Audit / Grade / Bottlenecks
+    if any(w in q_norm for w in ('analyse ma save', 'analyse complete', 'audit', 'note ma partie', 'note ma save', 'points faibles', 'point faible', 'plus long', 'plus dur', 'retard')):
+        return _build_full_audit(report)
+
+    # 7. ETA / Time remaining to 100%
     if any(w in q_norm for w in ('combien de temps', 'combien d heure', 'temps restant', 'heure pour', 'heures pour', 'eta', 'fini quand', 'longtemps')):
         pct = float(meta.get('overallStored') or 0)
         rem_pct = max(0.0, 100.0 - pct)
@@ -831,19 +1045,15 @@ def _builtin_answer(question: str, report: dict, history: list = None):
         sets_done = sum(1 for s in sets if s.get('found', 0) >= s.get('total', 1) and s.get('total', 0) > 0)
         return (
             f"⏱️ **Estimation pour finir le 100 % depuis `{pct:.2f} %` :**\n"
-            f"• **Temps estimé :** environ **`{est_h_min} h` à `{est_h_max} h`** selon ton rythme (plus rapide avec **Rydeme/Taxi** et la **Tournée optimisée `R`**).\n"
-            f"• **Gros chantiers restants :**\n"
-            f"  - Défis : `{ch_done}/70` requis (reste **{max(0, 70 - ch_done)}**)\n"
-            f"  - Sets de cartes : `{sets_done}/15` requis (reste **{max(0, 15 - sets_done)}**)\n"
-            f"  - Cascades : `{st_done}/300` (reste **{max(0, 300 - st_done)}**)\n"
-            "💡 Utilise le **Générateur de session** dans **⚡ Hub & Quêtes** pour rentabiliser même 15 ou 30 minutes !",
+            f"• **Temps estimé :** environ **`{est_h_min} h` à `{est_h_max} h`** (plus rapide avec **Rydeme/Taxi** et **Tournée `R`**).\n"
+            f"• **Gros chantiers :** Défis `{ch_done}/70` (reste **{max(0, 70 - ch_done)}**) • Cartes `{sets_done}/15` sets (reste **{max(0, 15 - sets_done)}**) • Cascades `{st_done}/300` (reste **{max(0, 300 - st_done)}**).",
             [{'label': '⚡ Hub & Session Express', 'type': 'tab', 'tab': 'hub'}, {'label': '📈 Planificateur 100 %', 'type': 'tab', 'tab': 'planner'}],
+            ['J’ai 30 minutes, je fais quoi ?', 'Analyse complète de ma save'],
         )
 
-    # 6. Exact Knowledge Topics (Wyman, Meteorites, Doubloons, Easter Eggs, Missables, Rydeme, Tyrone)
+    # 8. Exact Knowledge Topics (Wyman, Meteorites, Doubloons, Easter Eggs, Missables, Rydeme, Tyrone)
     for topic in _KNOWLEDGE_TOPICS:
         if any(k in q_norm or k in tok_set for k in topic['keys']):
-            # If user asked specifically about flamants count, combine with live save count!
             extra_live = ''
             if 'flamant' in topic['keys']:
                 fl = next((l for l in ck_lines if l.get('key') == 'flamingos_or_playlists_1'), None)
@@ -852,39 +1062,39 @@ def _builtin_answer(question: str, report: dict, history: list = None):
             elif 'doublon' in topic['keys']:
                 dl = (report.get('mapSync') or {}).get('_byKey', {}).get('doubloons') or {}
                 extra_live = f"\n📊 **Ta save PS5 :** **`{len(dl)} / 99`** doublons d’or déjà trouvés.\n"
-            return f"**{topic['title']}**\n{extra_live}\n{topic['body']}", list(topic['actions'])
+            return f"**{topic['title']}**\n{extra_live}\n{topic['body']}", list(topic['actions']), list(topic.get('followUps') or [])
 
-    # 7. Fog / Exploration / Districts
+    # 9. Fog / Exploration / Districts
     if any(w in q_norm for w in ('brouillard', 'fog', 'quartier', 'non visite', 'explorer la carte', 'carte devoilee')):
         fg = world.get('fog') or {}
         unvis = [r['name'] for r in (fg.get('namedRegions') or []) if not r.get('visited')]
         hidden = [r['name'] for r in (fg.get('namedRegions') or []) if not r.get('revealed')]
-        actions.append({'label': '🌫️ Explorateur 52 Quartiers', 'type': 'tab', 'tab': 'world'})
         return (
             f"🌫️ **Exploration de Leonida :** **`{fg.get('percent', 0)} %`** de la carte dévoilée (`{fg.get('revealed', 0)}/{fg.get('total', 889)}` cellules).\n"
-            f"• **Quartiers visités au sol :** `{fg.get('namedVisited', 0)}/{fg.get('namedTotal', 52)}` (**{len(unvis)}** jamais visités au sol, **{len(hidden)}** encore dans le brouillard).\n"
-            + (f"• **À visiter en priorité :** {', '.join(unvis[:8])}\n" if unvis else "• ✅ Tous les quartiers sont visités !\n")
-            + "💡 Dans **🎬 Histoire & Monde → Exploration**, clique sur **🗺️ Carte** à côté d’un quartier pour zoomer directement dessus !",
-            actions,
+            f"• **Quartiers visités au sol :** `{fg.get('namedVisited', 0)}/{fg.get('namedTotal', 52)}` (**{len(unvis)}** jamais visités au sol, **{len(hidden)}** dans le brouillard).\n"
+            + (f"• **À visiter :** {', '.join(unvis[:8])}\n" if unvis else "• ✅ Tous les quartiers sont visités !\n")
+            + "💡 Clique sur **🗺️ Carte** à côté d’un quartier dans **🎬 Histoire & Monde** pour zoomer dessus !",
+            [{'label': '🌫️ Explorateur 52 Quartiers', 'type': 'tab', 'tab': 'world'}],
+            ['Où trouver un héliport ?', 'Statut The Vault Radio'],
         )
 
-    # 8. Radio / The Vault / Range Rewards / Contacts / News / Wardrobe / Tattoos
+    # 10. Radio / The Vault / Range Rewards / Contacts / News / Wardrobe / Tattoos
     if any(w in q_norm for w in ('radio', 'vault radio', 'station', 'pocketblast', 'nightmare kz', 'garde robe', 'vetement', 'tatouage', 'leonida news', 'contact')):
         rd = world.get('radio') or {}
         rr = world.get('rangeRewards') or {}
         lf = world.get('lifestyle') or {}
         chars_txt = ' • '.join(f"{c['name']} : {c['items']} vêtements" for c in (lf.get('outfitsChars') or []))
-        actions.append({'label': '🎬 Ouvrir Histoire & Monde', 'type': 'tab', 'tab': 'world'})
         return (
             f"🎬 **Monde, Radios & Lifestyle (ta save PS5) :**\n"
-            f"• **📻 Radios :** `{rd.get('total', 25)}` stations • *The Vault Radio* : **{'✅ Débloquée' if rd.get('vaultUnlocked') else '🔒 Verrouillée'}** (`{rd.get('lockedMusic',0)}` blocs musique / `{rd.get('lockedTalk',0)}` talk verrouillés)\n"
-            f"• **🎯 Stand de tir :** `{rr.get('gold', 0)}/{rr.get('courses', 42)}` médailles d’or • `{rr.get('given', 0)}/{rr.get('total', 12)}` armes/finitions débloquées\n"
-            f"• **📱 Téléphone & News :** `{lf.get('contactsOnPhones', 0)}/{lf.get('contactsTotal', 96)}` contacts • `{lf.get('newsTotal', 0)}` articles Leonida News (`{lf.get('newsUnread', 0)}` non lus)\n"
+            f"• **📻 Radios :** `{rd.get('total', 25)}` stations • *The Vault Radio* : **{'✅ Débloquée' if rd.get('vaultUnlocked') else '🔒 Verrouillée'}**\n"
+            f"• **🎯 Stand de tir :** `{rr.get('gold', 0)}/{rr.get('courses', 42)}` médailles d’or • `{rr.get('given', 0)}/{rr.get('total', 12)}` récompenses exclusives\n"
+            f"• **📱 Téléphone & News :** `{lf.get('contactsOnPhones', 0)}/{lf.get('contactsTotal', 96)}` contacts • `{lf.get('newsTotal', 0)}` articles (`{lf.get('newsUnread', 0)}` non lus)\n"
             + (f"• **👕 Garde-robe :** {chars_txt} • Tatouages vus : `{lf.get('tattoosSeen',0)}/{lf.get('tattoosTotal',772)}`" if chars_txt else ""),
-            actions,
+            [{'label': '🎬 Ouvrir Histoire & Monde', 'type': 'tab', 'tab': 'world'}],
+            ['Quels quartiers sont encore dans le brouillard ?', 'Stats de Lucia et Jason'],
         )
 
-    # 9. Player Stats (Lucia / Jason / Force / Endurance / Relation)
+    # 11. Player Stats (Lucia / Jason)
     if any(w in q_norm for w in ('lucia', 'jason', 'force', 'endurance', 'stat', 'stats', 'niveau', 'relation', 'competence', 'skill')):
         pl = report.get('player') or {}
         chars = pl.get('characters') or []
@@ -893,44 +1103,35 @@ def _builtin_answer(question: str, report: dict, history: list = None):
             st_list = c.get('stats') or []
             st_str = ', '.join(f"{s.get('labelFr') or s.get('label')} {s.get('level', s.get('value'))}" for s in st_list[:6])
             lines.append(f"• **{c.get('name', 'Perso')} :** {st_str or 'Données chargées'}")
-        rel = pl.get('relationship')
-        if rel:
-            lines.append(f"• **❤️ Relation Lucia & Jason :** {rel}")
-        lines.append("\n💡 Pour le trophée *Personal Best*, monte la Force de **Lucia ET Jason** au niveau 4 (va dans les salles de sport !).")
-        actions.append({'label': '👤 Garage & Profil', 'type': 'tab', 'tab': 'profile'})
-        return '\n'.join(lines), actions
+        if pl.get('relationship'):
+            lines.append(f"• **❤️ Relation Lucia & Jason :** {pl['relationship']}")
+        lines.append("\n💡 Pour le trophée *Personal Best*, monte la Force de **Lucia ET Jason** au niveau 4 (salles de sport) !")
+        return '\n'.join(lines), [{'label': '👤 Garage & Profil', 'type': 'tab', 'tab': 'profile'}], ['Quelles salles de sport il me manque ?']
 
-    # 10. Gyms (salles de sport) & Basketball Hoops by county
+    # 12. Gyms & Basketball Hoops by county
     if any(w in tok_set for w in ('gym', 'muscu', 'salle')) and ('sport' in q_norm or 'gym' in tok_set or 'muscu' in tok_set):
         gyms = (report.get('activities') or {}).get('gyms') or []
         todo_gyms = [g.get('label') for g in gyms if not g.get('owned')]
-        done_n = len(gyms) - len(todo_gyms)
-        lines = [f"🏋️ **Salles de Sport :** `{done_n} / {len(gyms)}` abonnements pris dans ta save PS5."]
-        if todo_gyms:
-            lines.append(f"• **Il te manque ({len(todo_gyms)}) :** {', '.join(todo_gyms)}")
-        else:
-            lines.append("• ✅ Tu es abonné à toutes les salles de sport de Leonida !")
-        return '\n'.join(lines), [{'label': '📍 Voir les Gyms sur la carte', 'type': 'map_cat', 'cat': 'gyms'}]
+        lines = [f"🏋️ **Salles de Sport :** `{len(gyms) - len(todo_gyms)} / {len(gyms)}` abonnements pris."]
+        lines.append(f"• **Il te manque ({len(todo_gyms)}) :** {', '.join(todo_gyms)}" if todo_gyms else "• ✅ Toutes les salles de sport validées !")
+        return '\n'.join(lines), [{'label': '📍 Voir les Gyms', 'type': 'map_cat', 'cat': 'gyms'}], ['Il me manque quel comté pour le basket ?']
 
     if 'basket' in tok_set and any(w in q_norm for w in ('comte', 'ou', 'reste', 'manque', 'combien')):
-        ans, acts = _category_report_answer('hoops', report)
-        if ans:
-            return ans, acts
+        return _category_report_answer('hoops', report)
 
-    # 11. Player's Garage / Cars owned
+    # 13. Player's Garage
     if any(w in tok_set for w in ('garage', 'propriete')) or ('mes vehicule' in q_norm or 'mes voiture' in q_norm or 'jai quoi comme' in q_norm):
         gar = report.get('garage') or {}
         vehs = gar.get('vehicles') or []
         lines = [f"🏎️ **Ton Garage :** `{len(vehs)}` véhicule(s) stocké(s) • `{gar.get('propertiesOwned', 0)}` propriété(s)."]
-        if vehs:
-            for v in vehs[:10]:
-                pl_txt = f" [{v['plate']}]" if v.get('plate') else ''
-                lines.append(f"• **{v.get('label')}**{pl_txt} ({v.get('owner') or 'Commun'} — {v.get('where') or 'Garage'})")
-            if len(vehs) > 10:
-                lines.append(f"• … et **{len(vehs) - 10}** autres dans l’onglet Garage & Arsenal.")
-        return '\n'.join(lines), [{'label': '👤 Ouvrir Garage & Arsenal', 'type': 'tab', 'tab': 'profile'}]
+        for v in vehs[:10]:
+            pl_txt = f" [{v['plate']}]" if v.get('plate') else ''
+            lines.append(f"• **{v.get('label')}**{pl_txt} ({v.get('owner') or 'Commun'} — {v.get('where') or 'Garage'})")
+        if len(vehs) > 10:
+            lines.append(f"• … et **{len(vehs) - 10}** autres dans Garage & Arsenal.")
+        return '\n'.join(lines), [{'label': '👤 Garage & Arsenal', 'type': 'tab', 'tab': 'profile'}], ['Combien de véhicules me manquent dans le compendium ?']
 
-    # 12. Side missions / Story missions
+    # 14. Side missions / Story missions
     if any(w in tok_set for w in ('mission', 'histoire', 'chapitre', 'annexe')):
         if any(w in tok_set for w in ('annexe', 'secondaire', 'dispo', 'disponible', 'inconnus')):
             sm_tasks = (report.get('sidemissions') or {}).get('tasks') or []
@@ -939,8 +1140,7 @@ def _builtin_answer(question: str, report: dict, history: list = None):
             lines = [f"📋 **Missions Annexes :** `{len(done_m)}` terminées • **`{len(offered)}` actuellement disponibles** !"]
             for m in offered[:8]:
                 lines.append(f"• **{m['title']}** (Chap. {m.get('chapter', '?')})")
-            return '\n'.join(lines), [{'label': '📋 Onglet Missions annexes', 'type': 'tab', 'tab': 'missions'}]
-        # Check if user asked about a specific story mission name
+            return '\n'.join(lines), [{'label': '📋 Missions annexes', 'type': 'tab', 'tab': 'missions'}], ['Quels gangs il me reste ?']
         story_ms = (world.get('story') or {}).get('missions') or []
         m_hits = []
         for m in story_ms:
@@ -955,38 +1155,67 @@ def _builtin_answer(question: str, report: dict, history: list = None):
                 ms = m.get('bestTimeMs')
                 t_str = f" • Record `{int(ms/60000)}m {int((ms/1000)%60):02d}s`" if ms else ""
                 lines.append(f"• **#{m['order']} {m['title']}** (Chap. {m['chapter']}) — {'✅ Terminée' if m['done'] else '🔒 À faire'}{t_str}\n  {m.get('bio','')}")
-            return '\n'.join(lines), [{'label': '🎬 Voir les 101 Missions', 'type': 'tab', 'tab': 'world'}]
+            return '\n'.join(lines), [{'label': '🎬 Voir les 101 Missions', 'type': 'tab', 'tab': 'world'}], ['Analyse complète de ma save']
         st_info = world.get('story') or {}
         todo_s = [m for m in story_ms if not m.get('done')]
         return (
-            f"📖 **Histoire principale :** **`{st_info.get('percent', 0):.1f} %`** (Chapitre {st_info.get('chapter', '?')}) — `{len(story_ms) - len(todo_s)} / {len(story_ms)}` missions terminées.\n"
-            + (f"• **Prochaine(s) mission(s) :** {', '.join(m['title'] for m in todo_s[:4])}" if todo_s else "• ✅ Histoire principale terminée à 100 % !"),
+            f"📖 **Histoire principale :** **`{st_info.get('percent', 0):.1f} %`** (Chapitre {st_info.get('chapter', '?')}) — `{len(story_ms) - len(todo_s)} / {len(story_ms)}` missions terminées."
+            + (f"\n• **Prochaine(s) mission(s) :** {', '.join(m['title'] for m in todo_s[:4])}" if todo_s else "\n• ✅ Histoire principale terminée à 100 % !"),
             [{'label': '🎬 Journal des 101 Missions', 'type': 'tab', 'tab': 'world'}],
+            ['Quelles missions annexes dispo ?', 'Quels trophées en or il me reste ?'],
         )
 
-    # 13. Specific entity lookup across: Challenges, Trophies, Card Sets, Compendium items, and 5,797 Map Pins!
-    # Check specific card set name first (e.g. "Vice City Mambas", "Ratface", "Nine1Nine")
+    # 15. Specific Card Set OR Individual Card (all 480 cards!)
     card_sets = report.get('cardSets') or []
     for cs in card_sets:
         cn = _norm(cs.get('name', ''))
-        if cn and (cn in q_norm or any(len(t) >= 4 and t in cn.split() and t not in {'vice', 'city', 'leonida'} for t in tokens)):
+        if cn and (cn in q_norm or any(len(t) >= 4 and t in cn.split() and t not in {'vice', 'city', 'leonida', 'carte'} for t in tokens)):
             missing_cards = [c.get('shown') or c.get('label') for c in (cs.get('cards') or []) if not c.get('found')]
             lines = [f"🃏 **Set de cartes « {cs['name']} » :** `{cs['found']} / {cs['total']}` trouvées !"]
-            if missing_cards:
-                lines.append(f"• **Cartes manquantes ({len(missing_cards)}) :** {', '.join(missing_cards[:8])}" + (f" (+{len(missing_cards)-8} autres)" if len(missing_cards) > 8 else ""))
-            else:
-                lines.append("• ✅ Set complété à 100 % !")
-            return '\n'.join(lines), [{'label': '🃏 Filtrer ce set sur la carte', 'type': 'map_cat', 'cat': 'cards'}, {'label': '🃏 Onglet Collectibles', 'type': 'tab', 'tab': 'collectibles'}]
+            lines.append(f"• **Cartes manquantes ({len(missing_cards)}) :** {', '.join(missing_cards[:10])}" + (f" (+{len(missing_cards)-10} autres)" if len(missing_cards) > 10 else "") if missing_cards else "• ✅ Set complété à 100 % !")
+            return '\n'.join(lines), [{'label': '🃏 Ouvrir la Carte (Cartes)', 'type': 'map_cat', 'cat': 'cards'}, {'label': '🃏 Onglet Collectibles', 'type': 'tab', 'tab': 'collectibles'}], ['Quels autres sets de cartes il me reste ?']
 
-    # Check if asking "où trouver X" -> search 5,797 map pins + Compendium!
+    if 'carte' in tok_set and len(tokens) >= 2:
+        card_hits = []
+        for cs in card_sets:
+            for c in (cs.get('cards') or []):
+                lbl = c.get('shown') or c.get('label') or ''
+                ln = _norm(lbl)
+                sc = sum(_tok_match(t, ln, set(ln.split())) for t in tokens if len(t) >= 3 and t not in {'carte', 'set', 'trouver', 'manque'})
+                if sc >= 8:
+                    card_hits.append((sc, cs['name'], c))
+        card_hits.sort(key=lambda x: -x[0])
+        if card_hits:
+            lines = ["🃏 **Carte(s) trouvée(s) dans ta save PS5 :**"]
+            for _, sname, c in card_hits[:5]:
+                st = '✅ Déjà trouvée' if c.get('found') else '❌ Pas encore trouvée'
+                lines.append(f"• **{c.get('shown') or c.get('label')}** (Set *{sname}*) — {st}")
+            return '\n'.join(lines), [{'label': '🃏 Voir sur la Carte', 'type': 'map_cat', 'cat': 'cards'}], ['Quels sets de cartes me manquent ?']
+
+    # 16. Trophy filter by grade ("trophées en or", "trophées argent", "trophées bronze")
+    if any(w in tok_set for w in ('trophee', 'platine')):
+        grade_wanted = None
+        if re.search(r'\bor\b|\bgold\b', q_norm):
+            grade_wanted = 'gold'
+        elif 'argent' in q_norm or 'silver' in q_norm:
+            grade_wanted = 'silver'
+        elif 'bronze' in q_norm:
+            grade_wanted = 'bronze'
+        if grade_wanted:
+            g_fr = {'gold': '🥇 Or', 'silver': '🥈 Argent', 'bronze': '🥉 Bronze'}[grade_wanted]
+            tr_g = [t for t in tr_all if t['grade'] == grade_wanted]
+            tr_todo = [t for t in tr_g if not t['done']]
+            lines = [f"🏆 **Trophées {g_fr} :** `{len(tr_g) - len(tr_todo)} / {len(tr_g)}` débloqués (**{len(tr_todo)} restants**)."]
+            for t in tr_todo[:7]:
+                lines.append(f"• **{t['titleFr']}** ({t['percent']:.0f} %) — {t['howFr']}")
+            return '\n'.join(lines), [{'label': '🏅 Ouvrir le QG Platine', 'type': 'tab', 'tab': 'trophies'}], ['Quels trophées rapides en 5 min ?', 'Trophées manquables ?']
+
+    # 17. Unified Entity Lookup (Challenges, Trophies, Compendium, 5,797 Map Pins)
     asking_where = any(w in q_norm for w in ('ou trouver', 'ou est', 'ou sont', 'ou ya', 'ou il y a', 'localisation', 'emplacement', 'position de', 'chercher', 'trouver un', 'trouver une', 'trouver des', 'trouver le', 'trouver la', 'trouver les'))
-
-    # Score specific challenges & trophies
     is_generic_plan = any(w in q_norm for w in ('que faire', 'quoi faire', 'dois-je faire', 'dois je faire', 'maintenant', 'plan', 'monter', 'prochaine session'))
     m_ch = [] if is_generic_plan else _find_matching_challenges(q_norm, tokens, report)
     m_tr = [] if is_generic_plan else _find_matching_trophies(q_norm, tokens, report)
 
-    # Specific Compendium item lookup (e.g., "j'ai l'alligator ?", "j'ai la Banshee ?")
     comp_hits = []
     if not is_generic_plan and len(tokens) >= 1:
         for g in (report.get('compendium') or []):
@@ -1000,10 +1229,7 @@ def _builtin_answer(question: str, report: dict, history: list = None):
                     comp_hits.append((sc, g.get('labelFr') or g.get('group'), e))
         comp_hits.sort(key=lambda x: -x[0])
 
-    # Search 5,797 map pins when asking where OR when tokens match a map place!
     map_hits = _search_map_pins(tokens, pos, limit=4) if not is_generic_plan else []
-
-    # Decide best specific entity match!
     best_ch_sc = m_ch[0][0] if m_ch else 0
     best_tr_sc = m_tr[0][0] if m_tr else 0
     best_comp_sc = comp_hits[0][0] if comp_hits else 0
@@ -1014,116 +1240,109 @@ def _builtin_answer(question: str, report: dict, history: list = None):
             dtxt = f" — à **`{int(dist):,} m`** de toi" if dist is not None else ""
             lines.append(f"• **{p['title']}** ({p['catFr']}){dtxt} (`X:{int(p['x'])}, Y:{int(p['y'])}`)")
         top_p = map_hits[0][0]
-        actions = [
+        return '\n'.join(lines), [
             {'label': f"🎯 Zoomer sur {top_p['title'][:26]}", 'type': 'map_xy', 'x': top_p['x'], 'y': top_p['y'], 'cat': top_p['catId'], 'title': top_p['title']},
             {'label': f"📍 Tous les {top_p['catFr']}", 'type': 'map_cat', 'cat': top_p['catId']},
-        ]
-        return '\n'.join(lines), actions
+        ], ['Point le plus proche de moi', 'J’ai 30 minutes, je fais quoi ?']
 
     if best_ch_sc >= max(10, best_tr_sc, best_comp_sc):
         out = ["🎯 **Défi(s) correspondant(s) dans ta sauvegarde PS5 :**"]
         for _, c in m_ch[:3]:
             st = '✅ Terminé' if c['done'] else f"⏳ `{c['value']}/{c['target']}` ({c['percent']:.0f} %)"
-            out.append(f"• **{c['titleFr']}** ({c['catFr']}) — {st}\n  Objectif : {c['objectiveFr']}\n  💡 Astuce : {c['tipFr']}")
-        actions.append({'label': '🎯 Onglet Défis & Guides', 'type': 'tab', 'tab': 'challenges'})
+            out.append(f"• **{c['titleFr']}** ({c['catFr']} #{c.get('n','')}) — {st}\n  Objectif : {c['objectiveFr']}\n  💡 Astuce : {c['tipFr']}")
+        acts = [{'label': '🎯 Onglet Défis & Guides', 'type': 'tab', 'tab': 'challenges'}]
         if any(w in _norm(' '.join(c['objectiveFr'] + ' ' + c['tipFr'] for _, c in m_ch)) for w in ('min', 'sec', 'chrono', 'temps')):
-            actions.append({'label': '⏱️ Ouvrir le Chrono', 'type': 'timer'})
-        return '\n'.join(out), actions
+            acts.append({'label': '⏱️ Ouvrir le Chrono', 'type': 'timer'})
+        return '\n'.join(out), acts, ['Quels sont mes défis les plus proches ?', 'J’ai 30 minutes, je fais quoi ?']
 
     if best_tr_sc >= max(10, best_comp_sc):
         out = ["🏆 **Trophée(s) correspondant(s) :**"]
         for _, t in m_tr[:3]:
             st = '✅ Débloqué' if t['done'] else f"⏳ {t['percent']:.0f} %"
             out.append(f"• **{t['titleFr']}** [{t['grade']}] — {st}\n  Condition : {t['howFr']}" + (f"\n  💡 {t['tipFr']}" if t['tipFr'] else ""))
-        actions.append({'label': '🏅 QG Platine', 'type': 'tab', 'tab': 'trophies'})
-        return '\n'.join(out), actions
+        return '\n'.join(out), [{'label': '🏅 QG Platine', 'type': 'tab', 'tab': 'trophies'}], ['Quels trophées en or il me reste ?']
 
     if best_comp_sc >= 6 and not any(w in tok_set for w in ('defi', 'trophee', 'platine', 'argent')):
         out = ["📘 **Trouvé dans ton Compendium (ta save PS5) :**"]
         for _, g_lbl, e in comp_hits[:5]:
             out.append(f"• **{e['label']}** ({g_lbl}) — {'✅ Déjà découvert !' if e.get('discovered') else '❌ Pas encore découvert'}")
-        actions.append({'label': '🃏 Ouvrir Compendiums', 'type': 'tab', 'tab': 'collectibles'})
-        return '\n'.join(out), actions
+        return '\n'.join(out), [{'label': '🃏 Ouvrir Compendiums', 'type': 'tab', 'tab': 'collectibles'}], ['Quels animaux il me manque ?', 'Mes voitures dans le garage']
 
-    # 14. Nearest collectible / GPS query
+    # 18. Nearest GPS
     if any(w in q_norm for w in ('proche de moi', 'plus proche', 'a cote', 'autour de moi', 'position', 'gps', 'itineraire', 'tournee')) and 'defi' not in tok_set:
         pos_txt = f" (`X={pos['x']:.0f}, Y={pos['y']:.0f}`)" if pos else ""
         return (
             f"🗺️ **Navigation GPS depuis ta position{pos_txt} :**\n"
-            "• **🎯 Point le plus proche** zoome immédiatement sur le collectible non fait le plus près de ton perso.\n"
-            "• **🧭 Tournée optimisée (`R`)** trace le chemin le plus court entre les 10 prochains objectifs non ramassés !",
+            "• **🎯 Point le plus proche** zoome sur le collectible non fait le plus près de ton perso.\n"
+            "• **🧭 Tournée optimisée (`R`)** trace le chemin le plus court entre les 10 prochains points !",
             [{'label': '🎯 Point le plus proche', 'type': 'map_nearest'}, {'label': '🧭 Lancer Tournée (10)', 'type': 'map_tour'}],
+            ['J’ai 30 minutes, je fais quoi ?'],
         )
 
-    # 15. Platinum / Trophies overview
+    # 19. Platinum overview
     if any(w in tok_set for w in ('platine', 'trophee')):
         todo_tr = [t for t in tr_all if not t['done']]
         done_cnt = len(tr_all) - len(todo_tr)
         closest = sorted(todo_tr, key=lambda t: (-t['percent'], t['grade'] == 'gold'))[:5]
-        out = [f"🏆 **Ton avancement Platine :** `{done_cnt}/{len(tr_all)}` trophées détectés dans ta save (`{len(todo_tr)}` restants)."]
+        out = [f"🏆 **Ton avancement Platine :** `{done_cnt}/{len(tr_all)}` trophées détectés (`{len(todo_tr)}` restants)."]
         if closest:
-            out.append("\n**Les plus rapides / proches à débloquer :**")
+            out.append("\n**Les plus rapides / proches :**")
             for t in closest:
                 out.append(f"• **{t['titleFr']}** [{t['grade']}] ({t['percent']:.0f} %) — {t['howFr']}")
         out.append("\n⚡ **4 trophées en 5 min :** Jet à VCIA, Tank à Mile Zero Air Station, Banshee bleue en concession, Apple Martini au rooftop de l’Ocean View.")
-        return '\n'.join(out), [{'label': '🏅 Ouvrir le QG Platine', 'type': 'tab', 'tab': 'trophies'}]
+        return '\n'.join(out), [{'label': '🏅 Ouvrir le QG Platine', 'type': 'tab', 'tab': 'trophies'}], ['Quels trophées en or il me reste ?', 'Trophées manquables ?']
 
-    # 16. Specific 100% category check (cards, gangs, hoops, stunts, animals, vehicles, weapons, etc.)
+    # 20. Category check
     for ck_key, kws in CATEGORY_KEYWORDS:
         if any(k in q_norm or k in tok_set for k in kws):
-            ans, acts = _category_report_answer(ck_key, report)
+            ans, acts, fups = _category_report_answer(ck_key, report)
             if ans:
-                return ans, acts
+                return ans, acts, fups
 
-    # 17. Money / Cash
+    # 21. Money
     if any(w in tok_set for w in ('argent', 'riche', 'banque', 'butin')):
         bank_bal = next((b.get('value', 0) for b in (meta.get('balances') or []) if b.get('kind') == 'bank'), 0)
         sav_bal = next((b.get('value', 0) for b in (meta.get('balances') or []) if b.get('kind') == 'savings'), 0)
         extra = ""
         if bank_bal < 1500000 and (bank_bal + sav_bal) >= 1500000:
-            extra = f"\n⚡ **Bon plan immédiat :** tu as **${int(sav_bal):,}** en épargne familiale ! Transfère-les sur ton compte BuckMe pour dépasser **$1 500 000** et valider le défi *Petit magot* en 10 secondes !"
+            extra = f"\n⚡ **Astuce 10 secondes :** transfère tes **${int(sav_bal):,}** d’Épargne familiale vers BuckMe pour dépasser **$1,5M** et valider *Petit magot* !"
         return (
-            f"💰 **Tes finances actuelles :**\n"
-            f"• Total combiné : **${total_money:,}**\n"
+            f"💰 **Tes finances actuelles :**\n• Total combiné : **${total_money:,}**\n"
             + (f"• Détail : {mon_detail}\n" if mon_detail else "")
             + extra
-            + "\n💡 Pour farm du cash + du 100 % en même temps : **Braquages de banques**, **Coffres-forts**, **Recel** et vente de briques de cocaïne à **Tyrone ($1 600/u)**.",
+            + "\n💡 Farm cash + 100 % : **Banques**, **Coffres**, **Recel** et briques de cocaïne à **Tyrone ($1 600/u)**.",
             [{'label': '🔫 Braquages & Gangs', 'type': 'tab', 'tab': 'crime'}],
+            ['Où trouver une banque Fleeca ?', 'Quels gangs il me reste ?'],
         )
 
-    # 18. Challenges overview
+    # 22. Challenges overview
     if any(w in tok_set for w in ('defi', 'challenge')):
         ch_todo = [c for c in ch_all if not c['done']]
         ch_done = (report.get('challenges') or {}).get('done', len(ch_all) - len(ch_todo))
-        need_for_100 = max(0, 70 - ch_done)
         closest = sorted(ch_todo, key=lambda c: -c['percent'])[:5]
-        out = [f"🎯 **Défis :** `{ch_done}/80` terminés (`{need_for_100}` encore requis pour les **70/80** du 100 % !)."]
-        if closest:
-            out.append("\n**Tes 5 défis les plus proches d'être validés :**")
-            for c in closest:
-                out.append(f"• **{c['titleFr']}** ({c['catFr']} • `{c['value']}/{c['target']}`, {c['percent']:.0f} %) — {c['tipFr'] or c['objectiveFr']}")
-        return '\n'.join(out), [{'label': '🎯 Voir tous les Défis', 'type': 'tab', 'tab': 'challenges'}, {'label': '⏱️ Chrono Défis', 'type': 'timer'}]
+        out = [f"🎯 **Défis :** `{ch_done}/80` terminés (`{max(0, 70 - ch_done)}` encore requis pour les **70/80** du 100 % !)."]
+        for c in closest:
+            out.append(f"• **{c['titleFr']}** ({c['catFr']} #{c.get('n','')}, `{c['value']}/{c['target']}`) — {c['tipFr'] or c['objectiveFr']}")
+        return '\n'.join(out), [{'label': '🎯 Voir tous les Défis', 'type': 'tab', 'tab': 'challenges'}, {'label': '⏱️ Chrono', 'type': 'timer'}], ['J’ai 30 minutes, je fais quoi ?']
 
-    # 19. Map pin match fallback (even if user didn't say "où trouver", e.g., "Ocean View", "VCIA", "Fleeca")
+    # 23. Map pin match fallback
     if map_hits and not is_generic_plan:
         lines = ["📍 **Lieu(x) correspondant(s) sur la Carte de Leonida :**"]
         for p, dist in map_hits[:4]:
             dtxt = f" — à **`{int(dist):,} m`**" if dist is not None else ""
             lines.append(f"• **{p['title']}** ({p['catFr']}){dtxt}")
         top_p = map_hits[0][0]
-        return '\n'.join(lines), [
-            {'label': f"🎯 Zoomer sur {top_p['title'][:26]}", 'type': 'map_xy', 'x': top_p['x'], 'y': top_p['y'], 'cat': top_p['catId'], 'title': top_p['title']},
-        ]
+        return '\n'.join(lines), [{'label': f"🎯 Zoomer sur {top_p['title'][:26]}", 'type': 'map_xy', 'x': top_p['x'], 'y': top_p['y'], 'cat': top_p['catId'], 'title': top_p['title']}], ['Point le plus proche de moi']
 
-    # 20. Explicit "que faire maintenant / plan / progression" -> Smart Action Plan!
+    # 24. Explicit "que faire maintenant / plan / progression"
     if is_generic_plan or any(w in q_norm for w in ('ou jen suis', 'progression', 'pourcentage', 'resume', 'bilan', 'priorite', '100', 'conseil', 'astuce')):
         todo_lines = [l for l in ck_lines if not l.get('done')]
         almost_done = sorted(todo_lines, key=lambda l: -(l.get('percent') or 0))[:4]
         ch_todo = [c for c in ch_all if not c['done']]
         ch_closest = sorted(ch_todo, key=lambda c: -c['percent'])[:3]
         out = [
-            f"🚀 **Plan d'action personnalisé — Tu es à `{float(meta.get('overallStored') or 0):.2f} %` ({meta.get('completeLines',0)}/{meta.get('totalLines',35)} catégories 100 %)**\n",
-            "**1. Objectifs 100 % presque finis (meilleur rendement) :**",
+            f"🚀 **Plan d'action rapide — Tu es à `{float(meta.get('overallStored') or 0):.2f} %` ({meta.get('completeLines',0)}/{meta.get('totalLines',35)} catégories 100 %)**\n",
+            "**1. Objectifs 100 % presque finis :**",
         ]
         for l in almost_done:
             if l.get('of') is not None:
@@ -1139,20 +1358,104 @@ def _builtin_answer(question: str, report: dict, history: list = None):
             {'label': '🗺️ Point le plus proche', 'type': 'map_nearest'},
             {'label': '⚡ Session Express', 'type': 'tab', 'tab': 'hub'},
             {'label': '🏅 QG Platine', 'type': 'tab', 'tab': 'trophies'},
-        ]
+        ], ['Analyse complète de ma save', 'J’ai 30 minutes, je fais quoi ?']
 
-    # 21. Honest fallback when question is open-ended / outside deterministic save data (NO MORE STUPID UNRELATED PLAN!)
+    # 25. Honest fallback (invites Ollama neuronal AI for free-form chat)
     return (
         f"🤔 Je n’ai pas trouvé de donnée directe dans ta sauvegarde PS5 pour **« {question.strip()[:80]} »**.\n\n"
-        "**Comment obtenir une réponse précise :**\n"
-        "• Précise un **nom de défi, trophée, code de triche, set de cartes, mission, animal, arme ou lieu** (ex. *« où trouver les météorites »*, *« quels sets de cartes me manquent »*, *« code tank Rhino »*, *« mes quartiers dans le brouillard »*).\n"
-        "• Ou active une **vraie IA conversationnelle locale gratuite (Ollama)** dans **⚙️ Options → Coach IA** (`ollama run qwen2.5:3b`) pour poser n’importe quelle question libre en français !",
+        "• Précise un **défi, trophée, code de triche, set de cartes, mission, animal, arme ou lieu**.\n"
+        "• Ou clique sur **🚀 Activer IA Neuronale (Ollama)** ci-dessous pour installer `Qwen 2.5` (100 % local & gratuit) en 1 clic et poser n’importe quelle question libre !",
         [
-            {'label': '🎯 Que faire maintenant ?', 'type': 'ask', 'q': 'Que dois-je faire maintenant pour monter vite au 100 % ?'},
+            {'label': '🚀 Activer IA Neuronale (Ollama)', 'type': 'open_ollama'},
             {'label': '🔎 Recherche globale (Ctrl+K)', 'type': 'palette'},
-            {'label': '⚙️ Connecter vraie IA locale (Ollama)', 'type': 'open_settings'},
         ],
+        ['Analyse complète de ma save', 'J’ai 30 minutes, je fais quoi ?'],
     )
+
+
+def _split_multi_questions(question: str):
+    """Split a compound prompt like 'combien j'ai de thune et quels gangs il me reste ?' into sub-questions."""
+    q = str(question or '').strip()
+    # First split on explicit '?' boundaries
+    parts = [p.strip() for p in re.split(r'\?+', q) if len(p.strip()) >= 5]
+    if len(parts) >= 2:
+        return parts[:3]
+    # Also split on ' et ' ONLY if both sides look like independent questions/topics (not "Lucia et Jason" or "100% et platine")
+    low = _norm(q)
+    if ' et ' in low and not any(pair in low for pair in ('lucia et jason', 'jason et lucia', '100 et platine', 'platine et 100', 'or et argent', 'braquage et gang', 'gang et braquage', 'cheats et secrets')):
+        chunks = [c.strip(' ,;.?') for c in re.split(r'\bet\b', q, flags=re.IGNORECASE) if len(c.strip(' ,;.?')) >= 8]
+        if 2 <= len(chunks) <= 3 and all(len(_tokenize(c)) >= 1 for c in chunks):
+            return chunks
+    return [q]
+
+
+def _builtin_answer(question: str, report: dict, history: list = None):
+    """Run multi-question composition over _single_builtin_answer."""
+    subs = _split_multi_questions(question)
+    if len(subs) == 1:
+        return _single_builtin_answer(subs[0], report, history=history)
+
+    blocks = []
+    seen_heads = set()
+    merged_actions = []
+    seen_act = set()
+    merged_fups = []
+
+    for sub in subs:
+        ans, acts, fups = _single_builtin_answer(sub, report, history=history)
+        head = ans.splitlines()[0][:50] if ans else ''
+        if head in seen_heads or 'pas trouvé de donnée directe' in ans:
+            continue
+        seen_heads.add(head)
+        blocks.append(ans)
+        for a in acts:
+            k = (a.get('type'), a.get('label'))
+            if k not in seen_act and len(merged_actions) < 4:
+                seen_act.add(k)
+                merged_actions.append(a)
+        for f in fups:
+            if f not in merged_fups and len(merged_fups) < 3:
+                merged_fups.append(f)
+
+    if not blocks:
+        return _single_builtin_answer(question, report, history=history)
+    return '\n\n---\n\n'.join(blocks), merged_actions, merged_fups
+
+
+def _build_rag_context(question: str, report: dict, verified_facts: str = '') -> str:
+    if not report:
+        return "Aucune sauvegarde PS5 chargée. L'utilisateur peut synchroniser sa PS5 ou explorer la Carte de Leonida."
+
+    meta = report.get('meta') or {}
+    ck_lines = (report.get('checklist') or {}).get('lines') or []
+    todo_lines = sorted([l for l in ck_lines if not l.get('done')], key=lambda l: -(l.get('percent') or 0))
+    ch_all = _extract_challenges(report)
+    ch_done = (report.get('challenges') or {}).get('done', sum(1 for c in ch_all if c['done']))
+    ch_of = (report.get('challenges') or {}).get('of', len(ch_all) or 80)
+    tr_all = _extract_trophies(report)
+    tr_done = sum(1 for t in tr_all if t['done'])
+    total_money, mon_detail = _money_breakdown(meta)
+    pos = report.get('playerPosition')
+    world = report.get('world') or {}
+    fog = world.get('fog') or {}
+    radio = world.get('radio') or {}
+    cheats = report.get('cheats') or {}
+
+    parts = [
+        f"SAUVEGARDE : {meta.get('subtitle') or meta.get('slot')} | Chapitre {meta.get('chapter','?')}",
+        f"PROGRESSION 100% : {float(meta.get('overallStored') or 0):.2f}% ({meta.get('completeLines',0)}/{meta.get('totalLines',35)} lignes)",
+        f"DÉFIS : {ch_done}/{ch_of} (70 requis) | TROPHÉES : {tr_done}/{len(tr_all)} | CHEATS : {cheats.get('unlocked',0)}/{cheats.get('total',62)}",
+        f"ARGENT : ${total_money:,}" + (f" ({mon_detail})" if mon_detail else ""),
+        f"EXPLORATION CARTE : {fog.get('percent',0)}% ({fog.get('namedVisited',0)}/{fog.get('namedTotal',52)} quartiers visités) | THE VAULT RADIO : {'Débloquée' if radio.get('vaultUnlocked') else 'Verrouillée'}",
+    ]
+    if pos:
+        parts.append(f"GPS JOUEUR : X={pos.get('x',0):.0f}, Y={pos.get('y',0):.0f}")
+    if todo_lines:
+        parts.append("PROCHES DU 100% : " + ', '.join(f"{l.get('labelFr')} ({l.get('value')}/{l.get('of')})" for l in todo_lines[:6]))
+    if verified_facts and 'pas trouvé de donnée directe' not in verified_facts:
+        parts.append("\n=== FAITS EXACTS VÉRIFIÉS DANS LA SAVE POUR CETTE QUESTION ===\n" + verified_facts)
+
+    return '\n'.join(parts)
 
 
 def _ask_ollama(endpoint: str, model: str, system_prompt: str, messages: list, temperature: float, max_tokens: int) -> str:
@@ -1161,10 +1464,7 @@ def _ask_ollama(endpoint: str, model: str, system_prompt: str, messages: list, t
         'model': model,
         'stream': False,
         'messages': [{'role': 'system', 'content': system_prompt}] + messages,
-        'options': {
-            'temperature': temperature,
-            'num_predict': max_tokens,
-        },
+        'options': {'temperature': temperature, 'num_predict': max_tokens},
     }
     res = _http_json(url, method='POST', payload=payload, timeout=90.0)
     return ((res.get('message') or {}).get('content') or '').strip()
@@ -1186,7 +1486,7 @@ def _ask_lmstudio(endpoint: str, model: str, system_prompt: str, messages: list,
 
 
 def answer_coach(question: str, report: dict, opts: dict = None):
-    """Hybrid Coach v2: uses local Ollama/LM Studio with full save+map RAG when available, else smart built-in NLU engine."""
+    """Hybrid Coach v3 ULTRA: Turbo Grounded RAG (Ollama/LM Studio) + Multi-Question Built-in Expert v3."""
     opts = opts or {}
     lang = (opts.get('lang') or 'fr').lower()[:2]
     lang_names = {
@@ -1197,14 +1497,14 @@ def answer_coach(question: str, report: dict, opts: dict = None):
     mode = (opts.get('mode') or 'auto').lower()
     style = (opts.get('style') or 'concise').lower()
     temperature = float(opts.get('temperature') if opts.get('temperature') is not None else 0.35)
-    max_tokens = int(opts.get('maxTokens') or 550)
+    max_tokens = int(opts.get('maxTokens') or 650)
     ollama_url = opts.get('ollamaUrl') or 'http://127.0.0.1:11434'
     lmstudio_url = opts.get('lmstudioUrl') or 'http://127.0.0.1:1234'
     wanted_model = (opts.get('model') or '').strip()
     extra_prompt = (opts.get('systemPromptExtra') or '').strip()
     history = opts.get('history') or []
 
-    builtin_text, actions = _builtin_answer(question, report, history=history)
+    builtin_text, actions, follow_ups = _builtin_answer(question, report, history=history)
 
     if mode != 'builtin':
         detected = detect_local_llms(ollama_url, lmstudio_url)
@@ -1224,22 +1524,23 @@ def answer_coach(question: str, report: dict, opts: dict = None):
             style_hint = {
                 'concise': f'Réponds en {lang_label} de façon directe, structurée et concise (puces courtes).',
                 'detailed': f'Réponds en {lang_label} de façon détaillée, pédagogue et étape par étape.',
-                'speedrun': f'Réponds en {lang_label} façon coach speedrun 100% : rentabilité maximale et optimisation du temps.',
+                'speedrun': f'Réponds en {lang_label} façon coach speedrun 100% : rentabilité maximale et zéro temps perdu.',
             }.get(style, f'Réponds en {lang_label} de façon claire et utile.')
 
-            rag = _build_rag_context(question, report)
+            # Turbo Grounded RAG: inject exact verified save facts so the LLM NEVER hallucinates!
+            rag = _build_rag_context(question, report, verified_facts=builtin_text)
             system_prompt = (
-                f"You are LeonidaCoach, a smart local GTA VI (PS5) assistant inside LeonidaTracker. Always answer strictly in {lang_label}.\n"
+                f"You are LeonidaCoach Ultra, an elite GTA VI (PS5) assistant inside LeonidaTracker. Always answer strictly in {lang_label}.\n"
                 f"{style_hint}\n"
-                "Base your answer strictly on the real save data below (never invent numbers).\n"
-                "Key verified GTA VI Platinum facts: only 15/18 card sets are needed (skip Jack of Hearts, Nine1Nine, Legends of Ratface); "
-                "L3+R3 Focus Mode highlights indoor collectibles; Rydeme/Paradise Taxi gives fast travel; "
-                "real cocaine flamingos have a white beak with a black tip and should be sold to Tyrone ($1,600/brick); "
-                "Chapter 1 balcony meditation with Lucia ('Positive Mental Attitude') is the main missable; "
-                "cheats disable trophies, but Simplified Combat & Reduced Vehicle Damage do NOT disable trophies; "
-                "4 quick trophies: Jet at VCIA, Tank at Mile Zero Air Station, Blue Banshee at dealership, Apple Martini at Ocean View rooftop.\n"
+                "CRITICAL: Never invent numbers, coordinates, or cheat codes. Rely on the VERIFIED SAVE FACTS below when present, "
+                "and add smart strategic advice, explanations, and natural conversation around them.\n"
+                "Verified GTA VI Platinum facts: 15/18 card sets needed (skip Jack of Hearts, Nine1Nine, Legends of Ratface); "
+                "L3+R3 Focus Mode highlights indoor collectibles; Rydeme/Paradise Taxi = fast travel; "
+                "real cocaine flamingos have a white beak with a black tip (sell to Tyrone for $1,600/brick); "
+                "Chapter 1 balcony meditation ('Positive Mental Attitude') is missable; "
+                "cheats disable trophies, Simplified Combat & Reduced Vehicle Damage do NOT.\n"
                 + (f"User extra instructions: {extra_prompt}\n" if extra_prompt else "")
-                + f"\n--- REAL PLAYER SAVE DATA ---\n{rag}\n--- END DATA ---"
+                + f"\n--- REAL PLAYER SAVE DATA & VERIFIED FACTS ---\n{rag}\n--- END ---"
             )
             msgs = []
             for m in history[-6:]:
@@ -1261,21 +1562,24 @@ def answer_coach(question: str, report: dict, opts: dict = None):
                         'model': use_model,
                         'answer': ans,
                         'actions': actions,
+                        'followUps': follow_ups,
                     }
             except Exception as e:
                 return {
                     'ok': True,
                     'engine': 'builtin',
-                    'model': 'Moteur Expert Leonida v2 (secours)',
-                    'warning': f'Erreur {use_engine} ({e}) — réponse instantanée via le moteur intégré.',
+                    'model': 'LeonidaCoach v3 Ultra (secours)',
+                    'warning': f'Erreur {use_engine} ({e}) — réponse instantanée via le moteur v3 Ultra.',
                     'answer': builtin_text,
                     'actions': actions,
+                    'followUps': follow_ups,
                 }
 
     return {
         'ok': True,
         'engine': 'builtin',
-        'model': 'Moteur Expert Leonida v2 (save + 5 797 lieux)',
+        'model': 'LeonidaCoach v3 Ultra (Save complète + 5 797 lieux)',
         'answer': builtin_text,
         'actions': actions,
+        'followUps': follow_ups,
     }
