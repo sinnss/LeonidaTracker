@@ -79,6 +79,7 @@ window.LeonidaMap = (() => {
     checked: new Set(),
     hideChecked: false,
     statusFilter: 'all', // 'all' | 'todo' | 'done'
+    cardTeamFilter: 'all', // 'all' | 'recommended15' | '<teamName>'
     showLabels: true,
     fullscreen: false,
     theme: localStorage.getItem(THEME_KEY) || 'dark',
@@ -494,6 +495,15 @@ window.LeonidaMap = (() => {
     }
   }
 
+  function pinMatchesCardFilter(p) {
+    if (p.catId !== 'cards' || M.cardTeamFilter === 'all') return true;
+    const team = p.saveInfo?.team || '';
+    if (M.cardTeamFilter === 'recommended15') {
+      return window.LeonidaProTips ? window.LeonidaProTips.classifyCardSet(team, team) !== 'skip' : true;
+    }
+    return team === M.cardTeamFilter;
+  }
+
   function categoryStats(catId) {
     const cached = M.catStatsCache[catId];
     const arr = M.pinCache[catId];
@@ -668,6 +678,7 @@ window.LeonidaMap = (() => {
 
         if (filterMode === 'todo' && isDone) continue;
         if (filterMode === 'done' && !isDone) continue;
+        if (!pinMatchesCardFilter(p)) continue;
 
         const sx = halfW + (p.x - M.cx) * invMpp;
         const sy = halfH - (p.y - M.cy) * invMpp;
@@ -846,6 +857,12 @@ window.LeonidaMap = (() => {
       else if (si.status === 'partial') saveBadge = `<div class="tip-box" style="border-color:#f59e0b;background:rgba(245,158,11,0.14);color:#fde68a;"><b>🔄 Entamé dans ta save PS5</b>${si.detail ? ' — ' + esc(si.detail) : ''}</div>`;
       else saveBadge = `<div class="tip-box" style="border-color:#f43f5e;background:rgba(244,63,94,0.12);color:#fda4af;"><b>❌ Pas encore fait dans ta save PS5</b>${si.detail ? ' — ' + esc(si.detail) : ''}</div>`;
     }
+    let extraTip = '';
+    if (p.catId === 'cards') {
+      extraTip = '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">💡 <b>Astuce :</b> utilise <code>L3 + R3</code> (Focus) en intérieur et <b>Rydeme / Paradise Taxi</b> pour enchaîner.</div>';
+    } else if (p.catId === 'flamingos') {
+      extraTip = '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">💡 <b>Astuce :</b> vrai flamant = <b>bec blanc à pointe noire</b>. Revends tes briques à <b>Tyrone</b> ($1 600).</div>';
+    }
     box.style.display = 'block';
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
@@ -858,15 +875,21 @@ window.LeonidaMap = (() => {
         <button class="btn" id="map-pop-close" style="padding:4px 9px;">✕</button>
       </div>
       ${saveBadge}
-      <div style="display:flex;gap:8px;margin-top:12px;">
+      ${extraTip}
+      <div style="display:flex;gap:6px;margin-top:12px;">
         <button class="btn ${isChecked ? '' : 'btn-primary'}" id="map-pop-toggle" style="flex:1;">
           ${isChecked ? '↩️ Retirer coche' : '✅ Cocher fait'}
         </button>
-        <button class="btn" id="map-pop-zoom" title="Zoomer sur ce lieu">🎯 Zoom</button>
+        <button class="btn" id="map-pop-copy" title="Copier les coordonnées">📋</button>
+        <button class="btn" id="map-pop-zoom" title="Zoomer sur ce lieu">🎯</button>
       </div>
     `;
     document.getElementById('map-pop-close').onclick = () => { M.selectedPin = null; renderPopup(); scheduleDraw(); };
     document.getElementById('map-pop-zoom').onclick = () => centerOn(p.x, p.y, 1.0);
+    document.getElementById('map-pop-copy').onclick = () => {
+      const txt = `${p.title} (${p.catName}) — X:${Math.round(p.x)} Y:${Math.round(p.y)} Z:${Math.round(p.z)}`;
+      navigator.clipboard?.writeText(txt).then(() => window.GTA6Tools?.toast?.('📋 Coordonnées copiées !'));
+    };
     document.getElementById('map-pop-toggle').onclick = () => {
       if (M.checked.has(p.key)) M.checked.delete(p.key);
       else M.checked.add(p.key);
@@ -1033,6 +1056,7 @@ window.LeonidaMap = (() => {
         const rawTitle = titles[String(i)] || '';
         const saveInfo = getSavePinInfo(catId, rawTitle, i);
         if (M.checked.has(key) || saveInfo?.status === 'done') continue;
+        if (!pinMatchesCardFilter({ catId, saveInfo })) continue;
         pool.push({
           key, catId,
           catName: M.meta.catsFr[catId] || cat.name || catId,
@@ -1137,6 +1161,7 @@ window.LeonidaMap = (() => {
         const rawTitle = titles[String(i)] || '';
         const saveInfo = getSavePinInfo(catId, rawTitle, i);
         if (M.checked.has(key) || saveInfo?.status === 'done') continue;
+        if (!pinMatchesCardFilter({ catId, saveInfo })) continue;
         const x = coords[i * 3], y = coords[i * 3 + 1], z = coords[i * 3 + 2];
         const d = Math.hypot(x - M.playerPos.x, y - M.playerPos.y);
         if (d < bestD) {
@@ -1201,13 +1226,17 @@ window.LeonidaMap = (() => {
             <button class="pill ${M.statusFilter === 'todo' || M.hideChecked ? 'active' : ''}" data-mstatus="todo" style="font-size:11px;padding:5px 4px;">❌ À faire</button>
             <button class="pill ${M.statusFilter === 'done' && !M.hideChecked ? 'active' : ''}" data-mstatus="done" style="font-size:11px;padding:5px 4px;">✅ Faits</button>
           </div>
-          <select id="map-region-select" style="width:100%;margin-bottom:8px;padding:6px 10px;font-size:12px;" title="Zoomer rapidement sur une région">
+          <select id="map-region-select" style="width:100%;margin-bottom:6px;padding:6px 10px;font-size:12px;" title="Zoomer rapidement sur une région">
             <option value="all">🌎 Zoom rapide : Tout Leonida</option>
             <option value="vicedale">🏙️ Vice City & Vice Beach (Vice-Dale)</option>
             <option value="mariana">🏝️ Leonida Keys & Key Lento (Mariana)</option>
             <option value="kelly">⚓ Port Gellhorn & Buckskin (Kelly)</option>
             <option value="leonard">🌴 Ambrosia, Belville & Waning Sands (Leonard)</option>
             <option value="lummox">⛰️ Mount Kalaga & Nord (Lummox)</option>
+          </select>
+          <select id="map-card-team-select" style="width:100%;margin-bottom:8px;padding:6px 10px;font-size:12px;border-color:rgba(255,95,135,0.45);" title="Filtrer les 480 cartes par set">
+            <option value="all">🃏 Cartes : Tous les 18 sets (482)</option>
+            <option value="recommended15">⚡ 15 sets recommandés (skip 3 sets durs)</option>
           </select>
           <label class="map-toggle-row">
             <input type="checkbox" id="map-hide-checked" ${M.hideChecked ? 'checked' : ''} />
@@ -1271,6 +1300,25 @@ window.LeonidaMap = (() => {
     if (routeBtn) routeBtn.onclick = () => { if (M.route.length) clearRoute(); else buildOptimizedRoute(10, true); };
     const regSel = document.getElementById('map-region-select');
     if (regSel) regSel.onchange = (e) => focusRegion(e.target.value);
+    const teamSel = document.getElementById('map-card-team-select');
+    if (teamSel) {
+      const teams = [...new Set(Object.values(M.mapSync?.cards || {}).map(v => v?.team).filter(Boolean))].sort();
+      teams.forEach(tm => {
+        const cls = window.LeonidaProTips?.classifyCardSet?.(tm, tm);
+        const tag = cls === 'skip' ? ' ⏭️ (dur)' : (cls === 'easy' ? ' ⚡' : '');
+        const opt = document.createElement('option');
+        opt.value = tm;
+        opt.textContent = `🃏 ${tm}${tag}`;
+        teamSel.appendChild(opt);
+      });
+      teamSel.value = M.cardTeamFilter;
+      teamSel.onchange = (e) => {
+        M.cardTeamFilter = e.target.value;
+        if (M.cardTeamFilter !== 'all') M.enabled.add('cards');
+        renderSidebar();
+        scheduleDraw();
+      };
+    }
     document.getElementById('map-theme').onclick = (e) => {
       M.theme = M.theme === 'dark' ? 'light' : 'dark';
       try { localStorage.setItem(THEME_KEY, M.theme); } catch (_) {}

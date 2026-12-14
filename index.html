@@ -1119,6 +1119,7 @@
   <script src="/map.js"></script>
   <script src="/ps5sync.js"></script>
   <script src="/tools.js"></script>
+  <script src="/protips.js"></script>
   <script src="/coach.js"></script>
   <script src="/wizard.js"></script>
   <script>
@@ -1833,11 +1834,16 @@
             </div>
             <div class="sub-tabs" style="margin-bottom:10px;">
               <button class="pill ${STATE.cardSetFilter === 'all' ? 'active' : ''}" data-cardset="all">🌟 Tous les sets (${foundCards}/${totalCards})</button>
-              ${sets.map(s => `
-                <button class="pill ${STATE.cardSetFilter === s.team ? 'active' : ''}" data-cardset="${esc(s.team)}">
-                  ${esc(s.name)} (${s.found}/${s.total}) ${s.found >= s.total ? '✅' : ''}
-                </button>
-              `).join('')}
+              ${sets.map(s => {
+                const cls = window.LeonidaProTips?.classifyCardSet?.(s.team, s.name);
+                const tag = cls === 'skip' ? ' ⏭️' : (cls === 'easy' ? ' ⚡' : '');
+                const tip = cls === 'skip' ? 'Set difficile — tu peux le zapper (seulement 15/18 sets requis pour le 100 % !)' : (cls === 'easy' ? 'Set rapide recommandé pour les 15/18 du 100 %' : '');
+                return `
+                  <button class="pill ${STATE.cardSetFilter === s.team ? 'active' : ''}" data-cardset="${esc(s.team)}" title="${esc(tip)}" style="${cls === 'skip' ? 'opacity:0.75;border-style:dashed;' : ''}">
+                    ${esc(s.name)} (${s.found}/${s.total})${s.found >= s.total ? ' ✅' : tag}
+                  </button>
+                `;
+              }).join('')}
             </div>
             <div class="item-list">
               ${cardsList.map(c => `
@@ -1981,6 +1987,7 @@
             }).join('')}
           </div>
         ` : '<div class="empty">Aucun trophée trouvé avec ces filtres.</div>'}
+        ${window.LeonidaProTips ? window.LeonidaProTips.renderBibleSection() : ''}
       `;
     }
 
@@ -2292,6 +2299,7 @@
 
       $('#app').innerHTML = `
         ${renderHero(r)}
+        ${window.LeonidaProTips ? window.LeonidaProTips.renderSmartAlertBanner(r) : ''}
         <nav class="tabs">
           ${tabs.map(([id, lbl]) => `<button class="tab ${STATE.tab===id?'active':''}" data-tab="${id}">${lbl}</button>`).join('')}
         </nav>
@@ -2316,6 +2324,11 @@
       } else if (STATE.tab === 'planner' && window.TrackerTools) {
         window.TrackerTools.bindTodoBlock(render);
       }
+
+      const proHud = document.getElementById('pro-open-hud');
+      if (proHud) proHud.onclick = () => window.LeonidaProTips?.toggleMiniHUD?.();
+      const proBible = document.getElementById('pro-open-bible');
+      if (proBible) proBible.onclick = () => { STATE.tab = 'trophies'; render(); setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 120); };
 
       // Bind events
       document.querySelectorAll('[data-tab]').forEach(el => {

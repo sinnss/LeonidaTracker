@@ -1221,6 +1221,9 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
         if parsed.path == '/wizard.js':
             self._send_file(TRACKER_DIR / 'wizard.js', 'application/javascript; charset=utf-8', allow_gzip=True)
             return
+        if parsed.path == '/protips.js':
+            self._send_file(TRACKER_DIR / 'protips.js', 'application/javascript; charset=utf-8', allow_gzip=True)
+            return
         if parsed.path == '/map/land.webp':
             self._send_file(MAP_DIR / 'land.webp', 'image/webp', cache_max_age=86400)
             return

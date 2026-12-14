@@ -303,6 +303,20 @@ def _builtin_answer(question: str, report: dict):
             actions,
         )
 
+    # 1b. Missables / Cheats / Pro Tips / Quick Trophies
+    if any(w in q_norm for w in ('manquable', 'missable', 'cheat', 'triche', 'astuce', 'conseil', 'tyrone', 'rydeme', 'focus', 'accessibilite', 'balcon', 'positive mental')):
+        actions.append({'label': '🏆 QG Platine & Bible Pro', 'type': 'tab', 'tab': 'trophies'})
+        actions.append({'label': '🃏 Cartes (15/18)', 'type': 'map_cat', 'cat': 'cards'})
+        return (
+            "📖 **Règles d’or & Astuces Pro Platine GTA VI :**\n"
+            "• **⚠️ Seul piège manquable (Chapitre 1) :** fais la méditation de Lucia sur le balcon de Jason (*Positive Mental Attitude*). Garde une save manuelle à chaque chapitre (pas de Mission Replay).\n"
+            "• **🚫 Cheats interdits** sur ta save Platine (désactivent les trophées). Par contre *Combat simplifié* et *Dégâts véhicules réduits* sont **100 % autorisés** !\n"
+            "• **🃏 Cartes (15/18 requis) :** zappe *Jack of Hearts*, *Nine1Nine* et *Legends of Ratface* (~8 h gagnées !). Utilise **L3 + R3 (Mode Focus)** en intérieur et **Rydeme / Paradise Taxi** pour te téléporter.\n"
+            "• **🦩 Flamants (100/125) :** regarde le **bec blanc à pointe noire** avant de tirer, et vends tes briques uniquement à **Tyrone** ($1 600 / brique).\n"
+            "• **⚡ 4 Trophées 5 min :** Jet à VCIA, Tank à Mile Zero Air Station, Banshee bleue en concession, Apple Martini au rooftop de l’Ocean View.",
+            actions,
+        )
+
     # 2. No save loaded yet
     if not report:
         m_ch = _find_matching_challenges(q_norm, None)
@@ -395,9 +409,17 @@ def _builtin_answer(question: str, report: dict):
                     if rem is not None else f"⏳ `{float(line.get('percent') or 0):.0f} %`"
                 )
                 msg = f"📌 **{line.get('labelFr')} :** {left_txt}"
+                if ck_key == 'cardsets':
+                    msg += "\n💡 **Astuce Pro :** seuls **15 sets sur 18** sont requis ! Zappe *Jack of Hearts*, *Nine1Nine* et *Ratface*, utilise `L3+R3` (Mode Focus) en intérieur et **Rydeme / Paradise Taxi**."
+                elif ck_key == 'flamingos_or_playlists_1':
+                    msg += "\n💡 **Astuce Pro :** les vrais flamants de cocaïne ont un **bec blanc avec pointe noire**. Revends tes briques uniquement à **Tyrone** ($1 600 / brique) !"
+                elif ck_key == 'animals':
+                    msg += "\n💡 **Astuce Pro :** pas besoin de chasser/dépecer — il suffit d’**étudier aux jumelles** (100 / 255 requis) !"
+                elif ck_key == 'vehicles':
+                    msg += "\n💡 **Astuce Pro :** scanne chaque nouveau véhicule/bateau/avion avec ton **app WAiNK** (200 / 557 requis) !"
                 if ck_key in ('bankjobs', 'vaults', 'stickups'):
                     msg += f"\n💰 Argent actuel : **${total_money:,}**" + (f" ({mon_detail})" if mon_detail else "") + "."
-                    actions.append({'label': '💰 Braquages & Gangs', 'type': 'tab', 'tab': 'robberies'})
+                    actions.append({'label': '💰 Braquages & Gangs', 'type': 'tab', 'tab': 'crime'})
                 elif ck_key in ('animals', 'vehicles', 'weapons'):
                     actions.append({'label': '🐾 Collectibles & Compendiums', 'type': 'tab', 'tab': 'collectibles'})
                 elif ck_key == 'optionaltasks':
@@ -410,7 +432,7 @@ def _builtin_answer(question: str, report: dict):
 
     # 8. Money / Cash
     if any(w in q_norm for w in ('argent', 'dollar', 'cash', 'fric', 'riche', 'thune')):
-        actions.append({'label': '💰 Braquages & Gangs', 'type': 'tab', 'tab': 'robberies'})
+        actions.append({'label': '💰 Braquages & Gangs', 'type': 'tab', 'tab': 'crime'})
         return (
             f"💰 **Tes finances actuelles :**\n"
             f"• Total combiné : **${total_money:,}**\n"
@@ -459,7 +481,7 @@ def _builtin_answer(question: str, report: dict):
     out.append("\n💡 *Pose-moi aussi une question précise (ex. « comment faire le défi X », « combien de flamants », « trophées rapides », « collectible le plus proche de moi »).*")
     actions = [
         {'label': '🗺️ Point le plus proche', 'type': 'map_nearest'},
-        {'label': '📈 Évolution & Plan', 'type': 'tab', 'tab': 'evolution'},
+        {'label': '📈 Évolution & Plan', 'type': 'tab', 'tab': 'planner'},
         {'label': '🏆 QG Platine', 'type': 'tab', 'tab': 'trophies'},
     ]
     return '\n'.join(out), actions
@@ -542,6 +564,12 @@ def answer_coach(question: str, report: dict, opts: dict = None):
                 f"You are LeonidaCoach, a local GTA VI (PS5) assistant inside LeonidaTracker. Always answer strictly in {lang_label}.\n"
                 f"{style_hint}\n"
                 "Base your answer strictly on the real save data below (never invent numbers).\n"
+                "Key verified GTA VI Platinum facts: only 15/18 card sets are needed (skip Jack of Hearts, Nine1Nine, Legends of Ratface); "
+                "L3+R3 Focus Mode highlights indoor collectibles; Rydeme/Paradise Taxi gives fast travel; "
+                "real cocaine flamingos have a white beak with a black tip and should be sold to Tyrone ($1,600/brick); "
+                "Chapter 1 balcony meditation with Lucia ('Positive Mental Attitude') is the main missable; "
+                "cheats disable trophies, but Simplified Combat & Reduced Vehicle Damage do NOT disable trophies; "
+                "animals only need binocular study (no skinning), vehicles use the WAiNK scanner.\n"
                 + (f"User custom instruction: {extra_prompt}\n" if extra_prompt else "")
                 + "\n=== REAL SAVE DATA ===\n"
                 + rag
