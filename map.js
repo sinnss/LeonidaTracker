@@ -5,7 +5,14 @@
 
 window.LeonidaMap = (() => {
   const CHECKED_KEY = 'gta6-tracker-map-checked-v1';
+  const NOTES_KEY = 'gta6-tracker-map-notes-v1';
   const THEME_KEY = 'gta6-tracker-map-theme-v1';
+
+  let pinNotes = {};
+  try { pinNotes = JSON.parse(localStorage.getItem(NOTES_KEY) || '{}') || {}; } catch (_) { pinNotes = {}; }
+  function savePinNotes() {
+    try { localStorage.setItem(NOTES_KEY, JSON.stringify(pinNotes)); } catch (_) {}
+  }
 
   const GM_KIND = { depth: 1, land: 10, sand: 11, wild: 12, park: 13, building: 20 };
   const ROAD_KINDS = ['motorway', 'main', 'street', 'minor', 'rail', 'track'];
@@ -430,6 +437,13 @@ window.LeonidaMap = (() => {
       M.world = parseWorld(wdBuf);
       M.game = parseGameMap(gmBuf);
       prepareRoads(M.game, M.world);
+      // Preload real Leonida satellite/relief raster texture for Satellite mode
+      if (!M.landImg) {
+        const img = new Image();
+        img.onload = () => { M.lastCamKey = ''; scheduleDraw(); };
+        img.src = '/map/land.webp';
+        M.landImg = img;
+      }
       M.loaded = true;
     } finally {
       M.loading = false;
@@ -546,7 +560,8 @@ window.LeonidaMap = (() => {
         M.baseCanvas.height = ch;
       }
       const ctx = M.baseCtx;
-      const PAL = M.theme === 'dark' ? PAL_DARK : PAL_LIGHT;
+      const isSat = M.theme === 'satellite';
+      const PAL = M.theme === 'light' ? PAL_LIGHT : PAL_DARK;
       const G = M.game;
       const x0 = M.cx - (w / 2) * M.mpp;
       const y1 = M.cy + (h / 2) * M.mpp;
@@ -554,8 +569,17 @@ window.LeonidaMap = (() => {
       const q = [x0, y1 - h * M.mpp, x0 + w * M.mpp, y1];
 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = PAL.deep;
+      ctx.fillStyle = isSat ? '#0c2338' : PAL.deep;
       ctx.fillRect(0, 0, cw, ch);
+
+      if (isSat && M.landImg && M.landImg.complete && M.landImg.naturalWidth && M.leonida?.ground) {
+        const gr = M.leonida.ground;
+        const sx0 = (gr.xMin - x0) / mppCanvas;
+        const sy0 = (y1 - gr.yMax) / mppCanvas;
+        const sw = (gr.xMax - gr.xMin) / mppCanvas;
+        const sh = (gr.yMax - gr.yMin) / mppCanvas;
+        ctx.drawImage(M.landImg, sx0, sy0, sw, sh);
+      }
 
       ctx.setTransform(1 / mppCanvas, 0, 0, -1 / mppCanvas, -x0 / mppCanvas, y1 / mppCanvas);
       ctx.lineJoin = 'round';
@@ -564,8 +588,8 @@ window.LeonidaMap = (() => {
     for (const L of G.layers) {
       if (L.kind >= GM_KIND.building) {
         if (L.kind !== GM_KIND.building || one > 28) continue;
-        ctx.fillStyle = PAL.block;
-        ctx.strokeStyle = PAL.blockEdge;
+        ctx.fillStyle = isSat ? 'rgba(226, 232, 240, 0.36)' : PAL.block;
+        ctx.strokeStyle = isSat ? 'rgba(15, 23, 42, 0.65)' : PAL.blockEdge;
         ctx.lineWidth = Math.min(one * 0.85, 1.3);
         for (const c of L.chunks) {
           if (hits(c.box, q, 2)) {
@@ -576,6 +600,7 @@ window.LeonidaMap = (() => {
         }
         continue;
       }
+      if (isSat) continue;
       ctx.fillStyle = L.kind < GM_KIND.land
         ? (PAL.depth[L.kind - GM_KIND.depth] || PAL.deep)
         : ({ [GM_KIND.land]: PAL.land, [GM_KIND.sand]: PAL.sand, [GM_KIND.wild]: PAL.wild, [GM_KIND.park]: PAL.park }[L.kind] || PAL.land);
@@ -1252,10 +1277,14 @@ window.LeonidaMap = (() => {
 
       ${saveBadge}
       ${extraTip}
-      <div style="display:flex;gap:6px;margin-top:10px;">
-        <button class="btn ${isChecked ? '' : 'btn-primary'}" id="map-pop-toggle" style="flex:1;">
+      <div style="margin-top:8px;">
+        <input type="text" id="map-pop-note" value="${esc(pinNotes[p.key] || '')}" placeholder="📝 Note perso sur ce lieu (ex. sur le toit, la nuit…)" style="width:100%;font-size:11.5px;padding:6px 8px;border-radius:8px;background:rgba(255,255,255,0.05);border:1px solid var(--border);color:var(--text);" />
+      </div>
+      <div style="display:flex;gap:6px;margin-top:9px;flex-wrap:wrap;">
+        <button class="btn ${isChecked ? '' : 'btn-primary'}" id="map-pop-toggle" style="flex:1;min-width:110px;">
           ${isChecked ? '↩️ Retirer coche' : '✅ Cocher fait'}
         </button>
+        ${!isChecked && p.catId !== 'custom' ? `<button class="btn" id="map-pop-done-next" style="background:linear-gradient(135deg,#22c55e,#06b6d4);color:#06111a;font-weight:800;border:none;" title="Marquer fait et voler au prochain point le plus proche (Espace)">⚡ Fait → Suivant</button>` : ''}
         <button class="btn" id="map-pop-copy" title="Copier les coordonnées">📋</button>
         <button class="btn" id="map-pop-zoom" title="Zoomer sur ce lieu">🎯</button>
       </div>
@@ -1276,12 +1305,50 @@ window.LeonidaMap = (() => {
       if (loadBtn) loadBtn.onclick = () => loadPinMediaInto(mediaHost, p, areaName);
     }
 
+    const noteInp = document.getElementById('map-pop-note');
+    if (noteInp) {
+      noteInp.onchange = () => {
+        const v = noteInp.value.trim();
+        if (v) pinNotes[p.key] = v;
+        else delete pinNotes[p.key];
+        savePinNotes();
+      };
+    }
+
     document.getElementById('map-pop-close').onclick = () => { M.selectedPin = null; renderPopup(); scheduleDraw(); };
     document.getElementById('map-pop-zoom').onclick = () => centerOn(p.x, p.y, 0.8);
     document.getElementById('map-pop-copy').onclick = () => {
       const txt = `${p.title} (${p.catName}${areaName ? ' — ' + areaName : ''}) — X:${Math.round(p.x)} Y:${Math.round(p.y)} Z:${Math.round(p.z)}`;
       navigator.clipboard?.writeText(txt).then(() => window.GTA6Tools?.toast?.('📋 Coordonnées copiées !'));
     };
+    const markDoneAndJumpNext = () => {
+      M.checked.add(p.key);
+      saveChecked();
+      window.LeonidaHub?.playChime?.('ok');
+      // Find closest remaining pin in the SAME category from current pin!
+      const arr = M.pinCache[p.catId] || [];
+      let nextPin = null, bestD = Infinity;
+      for (const cand of arr) {
+        if (cand.key === p.key || cand.saveDone || M.checked.has(cand.key)) continue;
+        if (!pinMatchesCardFilter(cand)) continue;
+        const d = Math.hypot(cand.x - p.x, cand.y - p.y);
+        if (d < bestD) { bestD = d; nextPin = cand; }
+      }
+      if (M.route.length) buildOptimizedRoute(M.route.length, false);
+      if (nextPin) {
+        M.selectedPin = { ...nextPin, checked: false };
+        M.cx = nextPin.x; M.cy = nextPin.y; M.mpp = Math.min(M.mpp, 1.8);
+        window.GTA6Tools?.toast?.(`✅ Validé ! Prochain à ${Math.round(bestD)} m → ${nextPin.title}`);
+      } else {
+        M.selectedPin = null;
+        window.GTA6Tools?.toast?.(`🎉 Catégorie ${p.catName} terminée !`);
+      }
+      renderPopup();
+      renderSidebar();
+      scheduleDraw();
+    };
+    const doneNextBtn = document.getElementById('map-pop-done-next');
+    if (doneNextBtn) doneNextBtn.onclick = markDoneAndJumpNext;
     document.getElementById('map-pop-toggle').onclick = () => {
       if (M.checked.has(p.key)) M.checked.delete(p.key);
       else M.checked.add(p.key);
@@ -1291,6 +1358,81 @@ window.LeonidaMap = (() => {
       renderSidebar();
       scheduleDraw();
     };
+  }
+
+  function openCategoryProgressModal() {
+    if (!M.places) return;
+    const ptsMap = M.places.pts || {};
+    const rows = [];
+    for (const c of (M.places.cats || [])) {
+      if (!ptsMap[c.id] || c.group === 'spawns') continue;
+      const st = categoryStats(c.id);
+      if (st.total <= 0) continue;
+      const pct = Math.round((st.done * 100) / st.total);
+      rows.push({
+        id: c.id,
+        name: M.meta.catsFr[c.id] || c.name,
+        group: M.meta.groupsFr[c.group] || c.group,
+        color: c.color || '#38e8ff',
+        done: st.done,
+        total: st.total,
+        pct,
+        synced: st.synced,
+      });
+    }
+    rows.sort((a, b) => (b.synced - a.synced) || (b.pct - a.pct) || (b.total - a.total));
+    const totDone = rows.reduce((s, r) => s + r.done, 0);
+    const totAll = rows.reduce((s, r) => s + r.total, 0);
+
+    const ov = document.createElement('div');
+    ov.className = 'cmd-overlay';
+    ov.style.paddingTop = '5vh';
+    ov.innerHTML = `
+      <div class="card cmd-modal" style="width:760px;max-width:94vw;max-height:84vh;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
+          <div>
+            <div style="font-size:17px;font-weight:900;">📊 Suivi Complet de la Carte (${rows.length} catégories)</div>
+            <div style="font-size:12px;color:var(--muted);">Total validé (Save PS5 + coches) : <b style="color:var(--cyan);">${totDone.toLocaleString('fr-FR')} / ${totAll.toLocaleString('fr-FR')}</b> points</div>
+          </div>
+          <button class="btn" id="mprog-close">✕ Fermer</button>
+        </div>
+        <div style="overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:8px;padding-right:4px;">
+          ${rows.map(r => `
+            <div class="row-card" style="padding:10px 12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                  <span style="width:9px;height:9px;border-radius:50%;background:${esc(r.color)};flex-shrink:0;"></span>
+                  <b style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(r.name)}</b>
+                </div>
+                <span class="badge ${r.done >= r.total ? 'b-done' : (r.synced ? 'b-info' : 'b-muted')}">${r.done}/${r.total}</span>
+              </div>
+              <div class="bar" style="height:6px;margin:7px 0;"><div style="width:${r.pct}%;background:${r.done >= r.total ? '#22c55e' : 'linear-gradient(90deg,var(--pink),var(--cyan))'};"></div></div>
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--muted);">
+                <span>${esc(r.group)} ${r.synced ? '• 🔄 Save PS5' : ''}</span>
+                <button class="map-link-btn" data-mprog-go="${esc(r.id)}" style="padding:2px 8px;font-size:11px;">📍 Voir manquants</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+    ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+    ov.querySelector('#mprog-close').onclick = () => ov.remove();
+    ov.querySelectorAll('[data-mprog-go]').forEach(btn => {
+      btn.onclick = () => {
+        const cid = btn.dataset.mprogGo;
+        M.enabled.clear();
+        M.enabled.add(cid);
+        M.statusFilter = 'todo';
+        M.hideChecked = true;
+        M.selectedPin = null;
+        ov.remove();
+        renderSidebar();
+        renderPopup();
+        scheduleDraw();
+      };
+    });
+    document.body.appendChild(ov);
   }
 
   function renderSidebar() {
@@ -1347,12 +1489,16 @@ window.LeonidaMap = (() => {
               const countLabel = st.synced
                 ? `<span class="map-cat-n" style="color:${rem === 0 ? '#86efac' : '#67e8f9'};font-weight:700;" title="Synchronisé avec ta save PS5 : ${st.done} faits / ${st.total}">${st.done}/${st.total} ${rem === 0 ? '✅' : ''}</span>`
                 : `<span class="map-cat-n">${st.done > 0 ? st.done + '/' : ''}${st.total}</span>`;
+              const pct = st.total > 0 ? Math.round((st.done * 100) / st.total) : 0;
               return `
-                <label class="map-cat ${on ? 'on' : ''}">
-                  <input type="checkbox" data-mapcat="${esc(c.id)}" ${on ? 'checked' : ''} />
-                  <span class="dot" style="background:${esc(c.color || '#38e8ff')}"></span>
-                  <span class="map-cat-name">${esc(fr)}</span>
-                  ${countLabel}
+                <label class="map-cat ${on ? 'on' : ''}" style="flex-direction:column;align-items:stretch;gap:3px;">
+                  <div style="display:flex;align-items:center;gap:7px;">
+                    <input type="checkbox" data-mapcat="${esc(c.id)}" ${on ? 'checked' : ''} />
+                    <span class="dot" style="background:${esc(c.color || '#38e8ff')}"></span>
+                    <span class="map-cat-name">${esc(fr)}</span>
+                    ${countLabel}
+                  </div>
+                  ${st.done > 0 ? `<div style="height:3px;border-radius:99px;background:rgba(255,255,255,0.08);overflow:hidden;margin-left:22px;"><div style="height:100%;width:${pct}%;background:${rem === 0 ? '#22c55e' : 'var(--cyan)'};"></div></div>` : ''}
                 </label>
               `;
             }).join('')}
@@ -1665,8 +1811,10 @@ window.LeonidaMap = (() => {
           </label>
           <div id="map-sidebar-list" class="map-side-scroll">Chargement de la carte vectorielle…</div>
           <div class="map-side-foot">
-            <button class="btn" id="map-export-checks" style="flex:1;padding:5px 8px;font-size:11px;">💾 Sauver coches</button>
-            <button class="btn" id="map-import-checks" style="flex:1;padding:5px 8px;font-size:11px;">📂 Charger</button>
+            <button class="btn" id="map-hide-all" style="padding:5px 7px;font-size:11px;" title="Tout décocher">🚫 Vider</button>
+            <button class="btn" id="map-open-tracker" style="flex:1;padding:5px 8px;font-size:11px;border-color:var(--cyan);color:var(--cyan);">📊 Suivi (76)</button>
+            <button class="btn" id="map-export-checks" style="padding:5px 7px;font-size:11px;" title="Exporter coches">💾</button>
+            <button class="btn" id="map-import-checks" style="padding:5px 7px;font-size:11px;" title="Importer coches">📂</button>
             <input type="file" id="map-import-file" accept=".json" style="display:none;" />
           </div>
         </aside>
@@ -1686,7 +1834,7 @@ window.LeonidaMap = (() => {
             <button class="btn" id="map-route" title="Tracer un itinéraire optimisé sur les 10 prochains points (R)">${M.route.length ? '✕ Tournée (' + M.route.length + ')' : '🧭 Tournée (10)'}</button>
             <button class="btn ${M.showHeatmap ? 'btn-primary' : ''}" id="map-heatmap" title="Afficher les zones les plus denses en objectifs non faits">🔥 Zones</button>
             <button class="btn ${M.rulerMode ? 'btn-primary' : ''}" id="map-ruler" title="Mesurer la distance & temps voiture/hélico entre 2 points (M)">📏 Mesurer</button>
-            <button class="btn" id="map-theme" title="Basculer thème clair / sombre">${M.theme === 'dark' ? '☀️ Clair' : '🌙 Sombre'}</button>
+            <button class="btn" id="map-theme" title="Changer le style de carte (Sombre / Satellite / Clair)">${M.theme === 'dark' ? '🌍 Satellite' : (M.theme === 'satellite' ? '☀️ Clair' : '🌙 Sombre')}</button>
             <button class="btn" id="map-labels" title="Afficher / masquer les villes">🏷️ Villes</button>
             <button class="btn" id="map-fs" title="Plein écran">${M.fullscreen ? '✕ Quitter plein écran' : '⛶ Plein écran'}</button>
             <a class="btn" href="https://mapgenie.io/grand-theft-auto-6/maps/leonida" target="_blank" rel="noopener" style="text-decoration:none;">↗ MapGenie</a>
@@ -1757,11 +1905,17 @@ window.LeonidaMap = (() => {
       };
     }
     document.getElementById('map-theme').onclick = (e) => {
-      M.theme = M.theme === 'dark' ? 'light' : 'dark';
+      const order = ['dark', 'satellite', 'light'];
+      M.theme = order[(order.indexOf(M.theme) + 1) % order.length];
       try { localStorage.setItem(THEME_KEY, M.theme); } catch (_) {}
-      e.target.textContent = M.theme === 'dark' ? '☀️ Clair' : '🌙 Sombre';
+      e.target.textContent = M.theme === 'dark' ? '🌍 Satellite' : (M.theme === 'satellite' ? '☀️ Clair' : '🌙 Sombre');
+      M.lastCamKey = '';
       scheduleDraw();
     };
+    const hideAllBtn = document.getElementById('map-hide-all');
+    if (hideAllBtn) hideAllBtn.onclick = () => { M.enabled.clear(); M.selectedPin = null; renderPopup(); renderSidebar(); scheduleDraw(); };
+    const trkBtn = document.getElementById('map-open-tracker');
+    if (trkBtn) trkBtn.onclick = () => openCategoryProgressModal();
     document.getElementById('map-labels').onclick = () => { M.showLabels = !M.showLabels; scheduleDraw(); };
     document.getElementById('map-fs').onclick = () => setFullscreen(!M.fullscreen);
     document.getElementById('map-hide-checked').onchange = (e) => {
