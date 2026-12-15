@@ -572,8 +572,8 @@ window.LeonidaMap = (() => {
       ctx.fillStyle = isSat ? '#0c2338' : PAL.deep;
       ctx.fillRect(0, 0, cw, ch);
 
-      if (isSat && M.landImg && M.landImg.complete && M.landImg.naturalWidth && M.leonida?.ground) {
-        const gr = M.leonida.ground;
+      if (isSat && M.landImg && M.landImg.complete && M.landImg.naturalWidth && (M.leonida?.land || M.leonida?.ground)) {
+        const gr = M.leonida.land || M.leonida.ground;
         const sx0 = (gr.xMin - x0) / mppCanvas;
         const sy0 = (y1 - gr.yMax) / mppCanvas;
         const sw = (gr.xMax - gr.xMin) / mppCanvas;
@@ -1271,8 +1271,16 @@ window.LeonidaMap = (() => {
         <canvas id="map-pop-mini-2" style="width:100%;height:114px;border-radius:9px;border:1px solid var(--border-strong);display:block;cursor:pointer;" title="Cliquer pour voir le quartier"></canvas>
       </div>
 
+      <div id="map-pop-custom-photo" style="margin-top:8px;"></div>
+
       <div id="map-pop-media" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
-        ${autoPhotos ? '' : '<button class="btn" id="map-pop-load-media" style="width:100%;font-size:12px;">📸 Charger les photos & guides vidéo (Internet)</button>'}
+        ${autoPhotos ? '' : '<button class="btn" id="map-pop-load-media" style="width:100%;font-size:12px;">📸 Vérifier guide exact</button>'}
+      </div>
+
+      <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
+        <button class="btn" id="map-pop-mapgenie" style="flex:1;font-size:11.5px;padding:5px 8px;border-color:rgba(56,232,255,0.45);color:#bae6fd;" title="Ouvre MapGenie Leonida et copie automatiquement le nom exact à coller (Ctrl+V)">↗ Voir sur MapGenie</button>
+        <button class="btn" id="map-pop-add-photo" style="font-size:11.5px;padding:5px 8px;" title="Attacher ta propre capture d’écran à ce lieu (ou colle directement avec Ctrl+V)">📸 Ma capture</button>
+        <input type="file" id="map-pop-photo-file" accept="image/png,image/jpeg,image/webp" style="display:none;" />
       </div>
 
       ${saveBadge}
@@ -1315,6 +1323,76 @@ window.LeonidaMap = (() => {
       };
     }
 
+    // Load user's own attached screenshot for this pin (if any)
+    const customPhotoHost = document.getElementById('map-pop-custom-photo');
+    const refreshCustomPhoto = (bust = 0) => {
+      if (!customPhotoHost) return;
+      const photoUrl = `/api/pin-photo?key=${encodeURIComponent(p.key)}${bust ? '&t=' + bust : ''}`;
+      const probe = new Image();
+      probe.onload = () => {
+        if (!document.body.contains(customPhotoHost)) return;
+        customPhotoHost.innerHTML = `
+          <div style="position:relative;border-radius:9px;overflow:hidden;border:1px solid var(--cyan);background:#05070d;">
+            <img src="${photoUrl}" id="map-pop-custom-img" style="width:100%;max-height:135px;object-fit:cover;display:block;cursor:pointer;" title="Cliquer pour agrandir ta capture" />
+            <button class="btn" id="map-pop-del-photo" style="position:absolute;top:5px;right:5px;padding:2px 6px;font-size:10.5px;background:rgba(9,11,18,0.85);">🗑️</button>
+          </div>
+        `;
+        customPhotoHost.querySelector('#map-pop-custom-img').onclick = () => openPhotoLightbox([{ img: photoUrl, thumb: photoUrl, title: p.title + ' (Ma capture)' }], 0);
+        customPhotoHost.querySelector('#map-pop-del-photo').onclick = async () => {
+          await fetch('/api/pin-photo/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: p.key }) });
+          customPhotoHost.innerHTML = '';
+          window.GTA6Tools?.toast?.('🗑️ Capture supprimée');
+        };
+      };
+      probe.src = photoUrl;
+    };
+    refreshCustomPhoto();
+
+    const uploadCustomPhotoFile = (file) => {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const r = await fetch('/api/pin-photo', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key: p.key, dataBase64: reader.result }),
+          });
+          const d = await r.json();
+          if (!d.ok) throw new Error(d.error || 'Erreur');
+          window.GTA6Tools?.toast?.('📸 Capture enregistrée sur ce point !');
+          refreshCustomPhoto(Date.now());
+        } catch (e) {
+          window.GTA6Tools?.toast?.('❌ ' + e.message);
+        }
+      };
+      reader.readAsDataURL(file);
+    };
+    M._uploadCustomPhotoFile = uploadCustomPhotoFile;
+
+    const addPhotoBtn = document.getElementById('map-pop-add-photo');
+    const photoFileInp = document.getElementById('map-pop-photo-file');
+    if (addPhotoBtn && photoFileInp) {
+      addPhotoBtn.onclick = () => photoFileInp.click();
+      photoFileInp.onchange = (e) => uploadCustomPhotoFile(e.target.files?.[0]);
+    }
+
+    const mgBtn = document.getElementById('map-pop-mapgenie');
+    if (mgBtn) {
+      mgBtn.onclick = () => {
+        const cleanTitle = String(p.title || '').replace(/\s*#\d+\b/, '').trim();
+        const catEn = M.catsById[p.catId]?.name || p.catName || '';
+        const clipText = (cleanTitle && cleanTitle.toLowerCase() !== catEn.toLowerCase()) ? cleanTitle : `${catEn}${areaName ? ' ' + areaName : ''}`;
+        navigator.clipboard?.writeText(clipText).catch(() => {});
+        fetch('/api/system/open-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: 'https://mapgenie.io/grand-theft-auto-6/maps/leonida' }),
+        });
+        window.GTA6Tools?.toast?.(`↗ MapGenie ouvert ! "${clipText}" copié (Ctrl+V dans la recherche)`);
+      };
+    }
+
     document.getElementById('map-pop-close').onclick = () => { M.selectedPin = null; renderPopup(); scheduleDraw(); };
     document.getElementById('map-pop-zoom').onclick = () => centerOn(p.x, p.y, 0.8);
     document.getElementById('map-pop-copy').onclick = () => {
@@ -1349,6 +1427,7 @@ window.LeonidaMap = (() => {
     };
     const doneNextBtn = document.getElementById('map-pop-done-next');
     if (doneNextBtn) doneNextBtn.onclick = markDoneAndJumpNext;
+    M._markDoneAndJumpNext = markDoneAndJumpNext;
     document.getElementById('map-pop-toggle').onclick = () => {
       if (M.checked.has(p.key)) M.checked.delete(p.key);
       else M.checked.add(p.key);
@@ -2045,6 +2124,20 @@ window.LeonidaMap = (() => {
     if (!M.keyBound) {
       M.keyBound = true;
       window.addEventListener('resize', scheduleDraw);
+      window.addEventListener('paste', (e) => {
+        if (!M.selectedPin || !document.getElementById('leonida-canvas')) return;
+        const items = e.clipboardData?.items || [];
+        for (const it of items) {
+          if (it.type && it.type.startsWith('image/')) {
+            const f = it.getAsFile();
+            if (f && typeof M._uploadCustomPhotoFile === 'function') {
+              e.preventDefault();
+              M._uploadCustomPhotoFile(f);
+            }
+            break;
+          }
+        }
+      });
       window.addEventListener('keydown', (e) => {
         const tag = (e.target?.tagName || '').toLowerCase();
         const inInput = tag === 'input' || tag === 'textarea' || tag === 'select';
@@ -2055,6 +2148,10 @@ window.LeonidaMap = (() => {
         }
         if (inInput || !document.getElementById('leonida-canvas')) return;
         if (e.key === 'f' || e.key === 'F') setFullscreen(!M.fullscreen);
+        else if (e.key === ' ' && M.selectedPin && M.selectedPin.catId !== 'custom' && typeof M._markDoneAndJumpNext === 'function') {
+          e.preventDefault();
+          M._markDoneAndJumpNext();
+        }
         else if (e.key === 'n' || e.key === 'N') { clearRoute(); focusNearestUnfinished(); }
         else if (e.key === 'r' || e.key === 'R') {
           const stops = Number(window.LeonidaSettings?.get('mapTourStops') || 10);

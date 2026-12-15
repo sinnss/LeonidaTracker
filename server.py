@@ -1849,6 +1849,21 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             z = (qs.get('z') or [None])[0]
             self._send_json(200, _fetch_location_media(q, cat, area, x=x, y=y, z=z))
             return
+        if parsed.path == '/api/pin-photo':
+            qs = urllib.parse.parse_qs(parsed.query)
+            pk = str((qs.get('key') or [''])[0]).strip()
+            if not pk:
+                self.send_error(400)
+                return
+            h = hashlib.sha256(pk.encode('utf-8')).hexdigest()[:24]
+            pdir = SAVEGARAGE_DATA_DIR / 'pin-photos'
+            for ext, mime in (('webp', 'image/webp'), ('jpg', 'image/jpeg'), ('png', 'image/png')):
+                fp = pdir / f'{h}.{ext}'
+                if fp.is_file():
+                    self._send_file(fp, mime, cache_max_age=0)
+                    return
+            self.send_error(404)
+            return
         if parsed.path == '/api/saves':
             saves = discover_saves()
             # Never expose full local paths or sensitive IDs in public list unnecessarily
@@ -1994,6 +2009,51 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(500, {'error': str(e)})
             return
 
+        if parsed.path == '/api/pin-photo':
+            try:
+                pk = str(body.get('key') or '').strip()
+                b64 = str(body.get('dataBase64') or '').strip()
+                if not pk or not b64:
+                    self._send_json(400, {'error': 'Données manquantes.'})
+                    return
+                if ',' in b64[:64]:
+                    b64 = b64.split(',', 1)[1]
+                raw_img = base64.b64decode(b64)
+                if len(raw_img) < 64 or len(raw_img) > 8 * 1024 * 1024:
+                    self._send_json(400, {'error': 'Image trop lourde (max 8 Mo).'})
+                    return
+                ext = 'png' if raw_img[:8] == b'\x89PNG\r\n\x1a\n' else ('webp' if raw_img[:4] == b'RIFF' and raw_img[8:12] == b'WEBP' else ('jpg' if raw_img[:2] == b'\xff\xd8' else ''))
+                if not ext:
+                    self._send_json(400, {'error': 'Format accepté : PNG, JPG ou WebP.'})
+                    return
+                h = hashlib.sha256(pk.encode('utf-8')).hexdigest()[:24]
+                pdir = SAVEGARAGE_DATA_DIR / 'pin-photos'
+                pdir.mkdir(parents=True, exist_ok=True)
+                for old_ext in ('png', 'jpg', 'webp'):
+                    old_f = pdir / f'{h}.{old_ext}'
+                    if old_f.is_file():
+                        old_f.unlink()
+                (pdir / f'{h}.{ext}').write_bytes(raw_img)
+                self._send_json(200, {'ok': True, 'url': f'/api/pin-photo?key={urllib.parse.quote(pk)}&t={int(time.time())}'})
+            except Exception as e:
+                self._send_json(400, {'error': str(e)})
+            return
+
+        if parsed.path == '/api/pin-photo/delete':
+            pk = str(body.get('key') or '').strip()
+            if pk:
+                h = hashlib.sha256(pk.encode('utf-8')).hexdigest()[:24]
+                pdir = SAVEGARAGE_DATA_DIR / 'pin-photos'
+                for old_ext in ('png', 'jpg', 'webp'):
+                    old_f = pdir / f'{h}.{old_ext}'
+                    if old_f.is_file():
+                        try:
+                            old_f.unlink()
+                        except Exception:
+                            pass
+            self._send_json(200, {'ok': True})
+            return
+
         if parsed.path == '/api/system/open-url':
             url = str(body.get('url') or '').strip()
             u = urllib.parse.urlparse(url)
@@ -2003,7 +2063,7 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
                 or host.endswith('.garlicsaves.com')
                 or host == 'ollama.com'
                 or host.endswith('.ollama.com')
-                or host in ('youtube.com', 'www.youtube.com', 'youtu.be', 'www.google.com', 'google.com', 'www.bing.com', 'bing.com')
+                or host in ('mapgenie.io', 'www.mapgenie.io', 'youtube.com', 'www.youtube.com', 'youtu.be', 'www.google.com', 'google.com', 'www.bing.com', 'bing.com')
                 or (host == 'github.com' and u.path.lower().startswith('/sinnss/leonidatracker'))
             )
             if u.scheme != 'https' or not allowed_host:
