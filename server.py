@@ -975,25 +975,73 @@ def build_report(save_path: Path, meta: dict):
             'profileTier': ch.get('profileTier'),
         })
 
-    # Trophies (enriched with French Platinum guides + automatic save detection for story/waink/cards/gangs/strength)
+    # Trophies (enriched with French Platinum guides + automatic save detection across ALL verifiable save fields)
     tr_raw = parts.get('trophies') or {}
     ck_by_key = {ln['key']: ln for ln in ck_lines}
     story_complete = bool((ck_by_key.get('story') or {}).get('done'))
-    story_trophy_ids = {
-        'just_like_paradise', 'paradise_lost', 'tits_ass_drug_money', 'vice_city_baby',
-        'top_of_the_world_ma', 'you_gotta_know', 'trust', 'break_the_bank',
-        'family_matters', 'dwnfall', 'hi_jacked', 'snow_storm',
+    sm_story_raw = parts.get('storyMissions') or {}
+    story_missions_done = {str(m.get('title') or '').lower() for m in (sm_story_raw.get('missions') or []) if m.get('done')}
+    story_ch_done = {int(ch.get('n') or 0): (int(ch.get('done') or 0) >= int(ch.get('of') or 1) and int(ch.get('of') or 0) > 0) for ch in (sm_story_raw.get('chapters') or [])}
+    story_mission_map = {
+        'just_like_paradise': ('gone fishing', None),
+        'paradise_lost': (None, 1),
+        'tits_ass_drug_money': (None, 2),
+        'vice_city_baby': (None, 3),
+        'top_of_the_world_ma': (None, 4),
+        'you_gotta_know': (None, 5),
+        'trust': ('breakfast run', None),
+        'break_the_bank': ('the cartel heist', None),
+        'family_matters': ("child's play", None),
+        'dwnfall': ('headliners', None),
+        'hi_jacked': ('vcia takedown', None),
+        'snow_storm': ('operation savage glory', None),
     }
-    # Distinct gangs hit at least once
+
+    # Distinct gangs hit at least once + Kingpin Bowling check
     gangs_hit_set = {loc.get('gang') for loc in gang_locs if loc.get('gang') and (loc.get('cleared') or (loc.get('hits') or 0) > 0)}
     total_gangs_count = len({g.get('key') for g in (gangs_raw.get('gangs') or []) if g.get('key')}) or 9
-    # Strength levels for Personal Best
+    bowling_done = any('bowling' in str(loc.get('label') or '').lower() and (loc.get('cleared') or (loc.get('hits') or 0) > 0) for loc in gang_locs)
+
+    # Muscle/Strength levels for Personal Best (Lucia max 4, Jason max 3)
     lv_raw = parts.get('levels') or {}
-    strength_vals = []
+    muscle_vals = []
+    muscle_max_tot = 0
     for ch_lv in lv_raw.get('characters') or []:
-        st_obj = (ch_lv.get('levels') or {}).get('strength') or {}
+        lv_dict = ch_lv.get('levels') or {}
+        st_obj = lv_dict.get('muscle') or lv_dict.get('strength') or {}
         if isinstance(st_obj.get('value'), (int, float)):
-            strength_vals.append(int(st_obj['value']))
+            mx = int(st_obj.get('max') or 4)
+            muscle_vals.append((int(st_obj['value']), mx))
+            muscle_max_tot += mx
+
+    # Garage properties & Scooter Bros tracked vehicles
+    gar_raw = parts.get('garage') or {}
+    props_owned = int(((gar_raw.get('propertiesOwned') or {}).get('value')) or 0)
+    tracked_vehs = sum(1 for v in (gar_raw.get('vehicles') or []) if v.get('tracked'))
+
+    # Side-mission strands from tasks.sideMissions (Andy, Randy, Tyrone, Kenton)
+    side_ms = tasks_raw.get('sideMissions') or []
+    def _strand_progress(contact_kw):
+        items = [m for m in side_ms if contact_kw in str(m.get('contact') or '').lower()]
+        if not items:
+            return None
+        done_c = sum(1 for m in items if 'not done' not in str(m.get('state') or 'not done').lower())
+        return done_c, len(items)
+
+    # Distinct activity types played for Master of None
+    act_types_played = 0
+    act_types_total = 0
+    for ln in (act2_lines or []):
+        act_types_total += 1
+        if (ln.get('done') or 0) > 0:
+            act_types_played += 1
+    act_types_total += 3  # hoops, gyms, meditation
+    if (hoops_raw.get('scored') or 0) > 0:
+        act_types_played += 1
+    if any(g.get('owned') for g in ((parts.get('gyms') or {}).get('gyms') or [])):
+        act_types_played += 1
+    if (((parts.get('activities') or {}).get('meditation') or {}).get('done') or 0) > 0:
+        act_types_played += 1
 
     trophies_out = []
     for t in tr_raw.get('trophies') or []:
@@ -1009,11 +1057,13 @@ def build_report(save_path: Path, meta: dict):
             t2['mapCat'] = None
             t2['tabLink'] = None
 
-        # Extra automatic detection from save data
+        # Extra automatic detection from save data (100% verified save proofs!)
         if t2.get('state') is None:
-            if tid in story_trophy_ids and story_complete:
-                t2['state'] = 'done'
-                t2['autoSource'] = 'Histoire 100 %'
+            if tid in story_mission_map:
+                m_title, ch_n = story_mission_map[tid]
+                is_done = story_complete or (m_title and m_title in story_missions_done) or (ch_n and story_ch_done.get(ch_n))
+                t2['state'] = 'done' if is_done else 'none'
+                t2['autoSource'] = 'Mission terminée' if is_done else 'Histoire'
             elif tid == 'you_wainker' and 'waink' in ck_by_key:
                 w = ck_by_key['waink']
                 val = int(w.get('value') or 0)
@@ -1028,13 +1078,50 @@ def build_report(save_path: Path, meta: dict):
                 hit_n = len(gangs_hit_set)
                 t2['state'] = 'done' if hit_n >= total_gangs_count else ('partial' if hit_n > 0 else 'none')
                 t2['detail'] = {'value': hit_n, 'of': total_gangs_count, 'unit': 'count'}
-            elif tid == 'personal_best' and len(strength_vals) == 2:
-                tot_str = sum(min(v, 4) for v in strength_vals)
-                t2['state'] = 'done' if min(strength_vals) >= 4 else ('partial' if tot_str > 0 else 'none')
-                t2['detail'] = {'value': tot_str, 'of': 8, 'unit': 'count'}
+            elif tid == 'personal_best' and len(muscle_vals) == 2 and muscle_max_tot > 0:
+                tot_m = sum(min(v, mx) for v, mx in muscle_vals)
+                both_max = all(v >= mx for v, mx in muscle_vals)
+                t2['state'] = 'done' if both_max else ('partial' if tot_m > 0 else 'none')
+                t2['detail'] = {'value': tot_m, 'of': muscle_max_tot, 'unit': 'count'}
+            elif tid == 'lets_go_bowling' and bowling_done:
+                t2['state'] = 'done'
+                t2['autoSource'] = 'Kingpin Bowling braqué'
+            elif tid == 'on_the_spot':
+                t2['state'] = 'done' if tracked_vehs >= 10 else ('partial' if tracked_vehs > 0 else 'none')
+                t2['detail'] = {'value': tracked_vehs, 'of': 10, 'unit': 'count'}
+            elif tid == 'master_of_none' and act_types_total > 0:
+                t2['state'] = 'done' if act_types_played >= act_types_total else ('partial' if act_types_played > 0 else 'none')
+                t2['detail'] = {'value': act_types_played, 'of': act_types_total, 'unit': 'count'}
+            elif tid == 'road_to_rehabilitation':
+                sp = _strand_progress('andy')
+                if sp:
+                    t2['state'] = 'done' if sp[0] >= sp[1] else ('partial' if sp[0] > 0 else 'none')
+                    t2['detail'] = {'value': sp[0], 'of': sp[1], 'unit': 'count'}
+            elif tid == 'supply_and_demand':
+                sp = _strand_progress('randy')
+                if sp:
+                    t2['state'] = 'done' if sp[0] >= sp[1] else ('partial' if sp[0] > 0 else 'none')
+                    t2['detail'] = {'value': sp[0], 'of': sp[1], 'unit': 'count'}
+            elif tid == 'spin_on_this':
+                sp = _strand_progress('tyrone')
+                if sp:
+                    t2['state'] = 'done' if sp[0] >= sp[1] else ('partial' if sp[0] > 0 else 'none')
+                    t2['detail'] = {'value': sp[0], 'of': sp[1], 'unit': 'count'}
+            elif tid == 'this_was_no_boat_accident':
+                sp = _strand_progress('kenton')
+                if sp:
+                    t2['state'] = 'done' if sp[0] >= sp[1] else ('partial' if sp[0] > 0 else 'none')
+                    t2['detail'] = {'value': sp[0], 'of': sp[1], 'unit': 'count'}
         trophies_out.append(t2)
 
     tr_awards = tr_raw.get('awards')
+    # Update Platinum trophy counter cleanly from profile awards or detected count
+    aw_done = int((tr_awards or {}).get('done') or 0) if isinstance(tr_awards, dict) else 0
+    for t2 in trophies_out:
+        if t2.get('id') == 'vice_got_a_price':
+            t2['state'] = 'done' if aw_done >= 54 else ('partial' if aw_done > 0 else 'none')
+            t2['detail'] = {'value': aw_done, 'of': 54, 'unit': 'count'}
+
     tr_summary = dict(tr_raw.get('summary') or {})
     tr_summary['autoDone'] = sum(1 for t in trophies_out if t.get('state') == 'done')
     tr_summary['autoPartial'] = sum(1 for t in trophies_out if t.get('state') == 'partial')

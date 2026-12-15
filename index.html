@@ -1219,6 +1219,7 @@
       cardSetFilter: 'all',
       trophyGrade: 'all',
       trophyCat: 'all',
+      trophyStatus: 'all', // 'all' | 'done' | 'partial' | 'todo' | 'unknown'
       vehFilter: 'all',    // 'all' | 'lucia' | 'jason' | 'shared'
       planMode: _initCfg.planSortMode || 'pct',     // 'pct' | 'easy_challenges' | 'quick_wins'
       exploreNoSave: false,
@@ -1964,8 +1965,17 @@
       const q = STATE.search.trim().toLowerCase();
 
       const isObtained = (t) => t.state === 'done' || MANUAL_TROPHIES.has(t.id);
+      const isInProgress = (t) => !isObtained(t) && t.state === 'partial';
+      const isNotObtainedSave = (t) => !isObtained(t) && t.state === 'none';
+      const isUnknownSave = (t) => !isObtained(t) && t.state == null;
+
       const totalObtained = trs.filter(isObtained).length;
-      const platPct = Math.round((totalObtained / Math.max(1, trs.length)) * 100);
+      const totalPartial = trs.filter(isInProgress).length;
+      const totalMissingSave = trs.filter(isNotObtainedSave).length;
+      const totalUnknown = trs.filter(isUnknownSave).length;
+      const awardsDone = awards && typeof awards === 'object' ? (awards.done ?? awards.count ?? null) : null;
+      const displayCount = awardsDone != null ? Math.max(totalObtained, awardsDone) : totalObtained;
+      const platPct = Math.round((displayCount / Math.max(1, trs.length)) * 100);
       const cats = ['all', ...new Set(trs.map(t => t.category || 'Divers'))];
 
       const gradeBadge = {
@@ -1979,31 +1989,53 @@
         if (STATE.trophyGrade !== 'all' && t.grade !== STATE.trophyGrade) return false;
         if (STATE.trophyCat !== 'all' && (t.category || 'Divers') !== STATE.trophyCat) return false;
         const done = isObtained(t);
-        if (STATE.filter === 'done' && !done) return false;
-        if (STATE.filter === 'todo' && done) return false;
+        if (STATE.trophyStatus === 'done' && !done) return false;
+        if (STATE.trophyStatus === 'partial' && !isInProgress(t)) return false;
+        if (STATE.trophyStatus === 'todo' && done) return false;
+        if (STATE.trophyStatus === 'unknown' && !isUnknownSave(t)) return false;
         if (q && !`${t.name} ${t.reqFr || t.req} ${t.tipFr || ''} ${t.category || ''}`.toLowerCase().includes(q)) return false;
         return true;
       });
 
-      const awardsDone = awards && typeof awards === 'object' ? (awards.done ?? awards.count ?? null) : null;
+      // Sort: Obtained first if 'all', then In Progress, then 0% save, then Unknown
+      const rankSt = (t) => isObtained(t) ? 0 : (isInProgress(t) ? 1 : (isNotObtainedSave(t) ? 2 : 3));
+      const sortedFiltered = [...filtered].sort((a, b) => rankSt(a) - rankSt(b));
 
       return `
-        <div class="card" style="margin-bottom:14px;background:linear-gradient(140deg,rgba(167,139,250,0.14),var(--card) 58%);border-color:rgba(167,139,250,0.32);">
+        <div class="card" style="margin-bottom:14px;background:linear-gradient(140deg,rgba(167,139,250,0.16),var(--card) 58%);border-color:rgba(167,139,250,0.36);">
           <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px;">
             <div>
-              <div style="font-size:17px;font-weight:800;">🏆 QG Platine — Vice Got a Price!</div>
-              <div style="font-size:12px;color:var(--muted);">Aucun trophée en ligne ! Les trophées d’histoire et compteurs de ta save sont validés automatiquement ; coche ci-dessous les autres que tu as déjà sur ton PSN.</div>
+              <div style="font-size:18px;font-weight:900;">🏆 QG Platine — Vice Got a Price!</div>
+              <div style="font-size:12.5px;color:var(--muted);margin-top:3px;">
+                <b style="color:#86efac;">✅ ${totalObtained} obtenus identifiés</b> •
+                <b style="color:var(--cyan);">🔄 ${totalPartial} en cours</b> •
+                <b style="color:#fda4af;">❌ ${totalMissingSave} à 0 %</b> •
+                <b style="color:#fde68a;">❓ ${totalUnknown} actions ponctuelles (PSN)</b>
+              </div>
             </div>
             <div style="text-align:right;">
-              <div style="font-size:24px;font-weight:900;color:#ddd6fe;">${totalObtained} / ${trs.length} <span style="font-size:14px;color:var(--muted);">(${platPct} %)</span></div>
-              ${awardsDone != null ? `<div style="font-size:11px;color:var(--cyan);">Compteur d’awards profil dans la save : ${awardsDone} / 54</div>` : ''}
+              <div style="font-size:26px;font-weight:900;color:#ddd6fe;">${displayCount} / ${trs.length} <span style="font-size:14px;color:var(--muted);">(${platPct} %)</span></div>
+              ${awardsDone != null ? `<div style="font-size:11.5px;color:var(--cyan);font-weight:700;">🎮 Profil PS5 réel : ${awardsDone} / 54 trophées déjà débloqués</div>` : ''}
             </div>
           </div>
-          <div class="bar"><div class="bar-fill ${totalObtained >= trs.length ? 'done' : ''}" style="width:${platPct}%"></div></div>
+          <div class="bar"><div class="bar-fill ${displayCount >= trs.length ? 'done' : ''}" style="width:${platPct}%"></div></div>
+          ${awardsDone != null && awardsDone > totalObtained ? `
+            <div style="font-size:11.5px;color:var(--muted);margin-top:8px;padding:7px 10px;border-radius:8px;background:rgba(255,255,255,0.04);">
+              ℹ️ <b>Pourquoi ${totalUnknown} trophées sont marqués « ❓ À vérifier sur PS5 » ?</b> Sony ne stocke pas le nom des trophées « action ponctuelle » (ex. voler un jet, 5 kills en Focus) dans <code>memory.dat</code> — ta save sait que tu en as <b>${awardsDone} au total</b> (${totalObtained} identifiés automatiquement + <b>${awardsDone - totalObtained}</b> parmi ceux en jaune ci-dessous que tu peux cocher en 1 clic !).
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="sub-tabs" style="margin-bottom:10px;">
+          <button class="pill ${STATE.trophyStatus==='all'?'active':''}" data-trst="all">🌟 Tous (${trs.length})</button>
+          <button class="pill ${STATE.trophyStatus==='done'?'active':''}" data-trst="done">✅ Déjà obtenus (${totalObtained})</button>
+          <button class="pill ${STATE.trophyStatus==='partial'?'active':''}" data-trst="partial">🔄 En cours (${totalPartial})</button>
+          <button class="pill ${STATE.trophyStatus==='todo'?'active':''}" data-trst="todo">❌ Restants (${trs.length - totalObtained})</button>
+          <button class="pill ${STATE.trophyStatus==='unknown'?'active':''}" data-trst="unknown">❓ À vérifier PS5 (${totalUnknown})</button>
         </div>
 
         <div class="sub-tabs">
-          <button class="pill ${STATE.trophyGrade==='all'?'active':''}" data-grade="all">Tous (${sum.total ?? trs.length})</button>
+          <button class="pill ${STATE.trophyGrade==='all'?'active':''}" data-grade="all">Tous grades</button>
           <button class="pill ${STATE.trophyGrade==='platinum'?'active':''}" data-grade="platinum">🏆 Platine (${sum.byGrade?.platinum ?? 1})</button>
           <button class="pill ${STATE.trophyGrade==='gold'?'active':''}" data-grade="gold">🥇 Or (${sum.byGrade?.gold ?? 2})</button>
           <button class="pill ${STATE.trophyGrade==='silver'?'active':''}" data-grade="silver">🥈 Argent (${sum.byGrade?.silver ?? 6})</button>
@@ -2013,45 +2045,50 @@
           ${cats.map(c => `<button class="pill ${STATE.trophyCat===c?'active':''}" data-tcat="${esc(c)}">${c === 'all' ? 'Toutes catégories' : esc(c)}</button>`).join('')}
         </div>
 
-        ${filtered.length ? `
+        ${sortedFiltered.length ? `
           <div class="grid-2">
-            ${filtered.map(t => {
+            ${sortedFiltered.map(t => {
               const [gCls, gLbl] = gradeBadge[t.grade] || ['b-muted', t.grade];
               const manualOn = MANUAL_TROPHIES.has(t.id);
               const autoDone = t.state === 'done';
               const done = autoDone || manualOn;
-              let statusHtml = '<span class="badge b-muted">À faire / PSN</span>';
+              let borderCol = 'rgba(245,158,11,0.55)';
+              let statusBanner = '<div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;background:rgba(245,158,11,0.16);border:1px solid rgba(245,158,11,0.45);color:#fde68a;font-size:12px;font-weight:800;">❓ À VÉRIFIER SUR PS5 (action unique)</div>';
               let barHtml = '';
               if (autoDone) {
-                statusHtml = `<span class="badge b-done">✅ Validé (${esc(t.autoSource || 'save')})</span>`;
+                borderCol = '#22c55e';
+                statusBanner = `<div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;background:rgba(34,197,94,0.18);border:1px solid rgba(34,197,94,0.5);color:#86efac;font-size:12px;font-weight:800;">✅ OBTENU — détecté dans ta save PS5${t.autoSource ? ' (' + esc(t.autoSource) + ')' : ''}</div>`;
               } else if (manualOn) {
-                statusHtml = '<span class="badge b-done">✅ Obtenu (coché PSN)</span>';
+                borderCol = '#22c55e';
+                statusBanner = '<div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;background:rgba(34,197,94,0.18);border:1px solid rgba(34,197,94,0.5);color:#86efac;font-size:12px;font-weight:800;">✅ OBTENU — coché manuellement (PSN)</div>';
               } else if (t.state === 'partial' && t.detail) {
+                borderCol = '#38e8ff';
                 const d = t.detail;
                 const p = Math.min(100, ((d.value || 0) / Math.max(1, d.of || 1)) * 100);
-                const vTxt = d.unit === 'percent' ? `${Number(d.value).toFixed(1).replace('.', ',')}%` : `${fmtNum(d.value)} / ${fmtNum(d.of)}`;
-                statusHtml = `<span class="badge b-prog">🔄 ${vTxt}</span>`;
-                barHtml = `<div class="bar"><div class="bar-fill" style="width:${p}%"></div></div>`;
+                const vTxt = d.unit === 'percent' ? `${Number(d.value).toFixed(1).replace('.', ',')} %` : `${fmtNum(d.value)} / ${fmtNum(d.of)}`;
+                statusBanner = `<div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;background:rgba(56,232,255,0.15);border:1px solid rgba(56,232,255,0.45);color:#67e8f9;font-size:12px;font-weight:800;">🔄 PAS ENCORE — En cours : ${vTxt}</div>`;
+                barHtml = `<div class="bar" style="margin-top:6px;"><div class="bar-fill" style="width:${p}%"></div></div>`;
               } else if (t.state === 'none') {
-                statusHtml = '<span class="badge b-todo">❌ 0 % (save)</span>';
+                borderCol = '#f43f5e';
+                statusBanner = '<div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;background:rgba(244,63,94,0.16);border:1px solid rgba(244,63,94,0.45);color:#fda4af;font-size:12px;font-weight:800;">❌ PAS ENCORE OBTENU (0 % dans ta save)</div>';
               }
               return `
-                <div class="row-card ${done ? 'is-done' : ''}">
+                <div class="row-card ${done ? 'is-done' : ''}" style="border-left:4px solid ${borderCol};">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                    ${statusBanner}
+                    <span class="badge ${gCls}">${gLbl}</span>
+                  </div>
                   <div class="row-top">
                     <div>
                       <div class="row-title">${esc(t.name)} ${t.hidden ? '<span class="badge b-muted" style="margin-left:4px;">Caché</span>' : ''}</div>
                       <div class="row-orig">${esc(t.category || 'Divers')}</div>
                       <div class="item-desc" style="color:var(--text);margin-top:4px;">${esc(t.reqFr || t.req)}</div>
                     </div>
-                    <div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;">
-                      <span class="badge ${gCls}">${gLbl}</span>
-                      ${statusHtml}
-                    </div>
                   </div>
                   ${barHtml}
                   ${t.tipFr ? `<div class="tip-box"><b>💡 Astuce Platine :</b> ${esc(t.tipFr)}</div>` : ''}
-                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
-                    ${!autoDone ? `<button class="btn" style="padding:4px 10px;font-size:11px;" data-tr-toggle="${esc(t.id)}">${manualOn ? '↩️ Retirer coche PSN' : '✅ J’ai ce trophée (PSN)'}</button>` : ''}
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+                    ${!autoDone ? `<button class="btn ${manualOn ? '' : 'btn-primary'}" style="padding:5px 11px;font-size:11.5px;" data-tr-toggle="${esc(t.id)}">${manualOn ? '↩️ Marquer non obtenu' : '✅ Je l’ai déjà sur PS5'}</button>` : ''}
                     ${t.mapCat ? `<button class="map-link-btn" style="margin:0;" data-openmap="${esc(t.mapCat)}">📍 Voir sur la carte</button>` : ''}
                     ${t.tabLink && t.tabLink !== 'map' ? `<button class="btn" style="padding:4px 10px;font-size:11px;" data-jump="${esc(t.tabLink)}">🔗 Ouvrir onglet</button>` : ''}
                   </div>
@@ -2377,7 +2414,7 @@
       else if (STATE.tab === 'profile') content = renderProfile(r);
       else if (STATE.tab === 'trophies') content = renderTrophies(r);
 
-      const showGlobalFilter = ['checklist', 'challenges', 'activities', 'collectibles', 'trophies'].includes(STATE.tab);
+      const showGlobalFilter = ['checklist', 'challenges', 'activities', 'collectibles'].includes(STATE.tab);
       const showToolbar = !['map', 'ps5', 'planner', 'hub', 'charts', 'cheats', 'world'].includes(STATE.tab);
 
       $('#app').innerHTML = `
@@ -2455,6 +2492,9 @@
           render();
           setTimeout(() => { window.LeonidaMap?.jumpToCard?.(cardLabel); }, 260);
         };
+      });
+      document.querySelectorAll('[data-trst]').forEach(el => {
+        el.onclick = () => { STATE.trophyStatus = el.dataset.trst; render(); };
       });
       document.querySelectorAll('[data-grade]').forEach(el => {
         el.onclick = () => { STATE.trophyGrade = el.dataset.grade; render(); };
