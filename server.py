@@ -2,6 +2,7 @@
 """GTA 6 Progress Tracker (Read-Only) - Reads decrypted PS5 saves from Save Garage without ever modifying them."""
 import base64
 import gzip
+import hashlib
 import http.server
 import json
 import os
@@ -14,7 +15,7 @@ import unicodedata
 import urllib.parse
 import urllib.request
 import webbrowser
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 TRACKER_DIR = Path(__file__).resolve().parent
@@ -367,7 +368,9 @@ def parse_param_sfo(sfo_path: Path):
                 continue
             key = raw[k_start:k_end].decode('utf-8', errors='replace')
             val_raw = raw[data_off + d_off:data_off + d_off + d_len]
-            if fmt in (0x0204, 0x0004):
+            if key == 'PARAMS':
+                out[key] = val_raw
+            elif fmt in (0x0204, 0x0004):
                 out[key] = val_raw.rstrip(b'\x00').decode('utf-8', errors='replace')
             elif fmt == 0x0404 and len(val_raw) == 4:
                 out[key] = struct.unpack('<I', val_raw)[0]
@@ -378,8 +381,25 @@ def parse_param_sfo(sfo_path: Path):
     return out
 
 
+def _parse_saved_at_iso(saved_at):
+    """Convert ISO UTC string from savetimes (e.g. '2026-12-15T12:42:04Z') into local display string & Unix timestamp."""
+    if not saved_at:
+        return None, 0.0
+    try:
+        s = str(saved_at).strip()
+        if s.endswith('Z'):
+            s = s[:-1] + '+00:00'
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        local_dt = dt.astimezone()
+        return local_dt.strftime('%d/%m/%Y %H:%M'), dt.timestamp()
+    except Exception:
+        return None, 0.0
+
+
 def discover_saves():
-    """Find all decrypted GTA 6 story saves stored locally (strictly read-only)."""
+    """Find all unique decrypted GTA 6 story saves stored locally (strictly read-only, deduplicated by content hash)."""
     roots = []
     for candidate in (
         SAVEGARAGE_DATA_DIR / 'consoles',
@@ -391,8 +411,8 @@ def discover_saves():
     if local_app:
         roots.append(Path(local_app) / 'SaveGarage' / 'consoles')
 
-    found = []
-    seen = set()
+    raw_found = []
+    seen_paths = set()
     for root in roots:
         if not root.is_dir():
             continue
@@ -409,11 +429,13 @@ def discover_saves():
                     candidates.append(sarc)
             for f in candidates:
                 resolved = str(f.resolve())
-                if resolved in seen:
+                if resolved in seen_paths:
                     continue
-                seen.add(resolved)
+                seen_paths.add(resolved)
                 try:
                     st = f.stat()
+                    b = f.read_bytes()
+                    content_hash = hashlib.sha256(b).hexdigest()[:16]
                     sfo = parse_param_sfo(dec_dir / 'sce_sys' / 'param.sfo')
                     saved_at = None
                     if sfo.get('PARAMS'):
@@ -421,25 +443,28 @@ def discover_saves():
                             saved_at = savetimes.from_params(sfo.get('PARAMS'))
                         except Exception:
                             saved_at = None
+                    saved_at_local, saved_at_ts = _parse_saved_at_iso(saved_at)
                     session_name = dec_dir.parents[1].name
                     label = sfo.get('SUBTITLE') or slot_folder
                     # Quick overall % check
                     overall_pct = None
                     try:
-                        b = f.read_bytes()
                         ck = checklist.read(b, items=False)
                         overall_pct = round(float(ck['overall']['stored']), 2)
                     except Exception:
                         overall_pct = None
-                    found.append({
+                    raw_found.append({
                         'id': resolved,
+                        'hash': content_hash,
                         'slot': slot_folder,
                         'file': f.name,
                         'session': session_name,
                         'subtitle': label,
                         'savedAt': saved_at,
+                        'savedAtLocal': saved_at_local,
+                        'savedAtTs': saved_at_ts,
                         'mtime': st.st_mtime,
-                        'mtimeIso': datetime.fromtimestamp(st.st_mtime).strftime('%d/%m/%Y %H:%M'),
+                        'mtimeIso': saved_at_local or datetime.fromtimestamp(st.st_mtime).strftime('%d/%m/%Y %H:%M'),
                         'size': st.st_size,
                         'overall': overall_pct,
                         'isAutosave': slot_folder == 'sdimg_sce_sdmemory',
@@ -447,10 +472,23 @@ def discover_saves():
                 except Exception:
                     continue
 
-    found.sort(key=lambda x: (x['session'], x['mtime']), reverse=True)
-    for idx, item in enumerate(found):
+    # Deduplicate identical saves copied across multiple Save Garage sessions (slotreuse)
+    # Keep the entry from the newest session / mtime for each unique content hash
+    raw_found.sort(key=lambda x: (x['session'], x['mtime']), reverse=True)
+    dedup = []
+    seen_hashes = set()
+    for item in raw_found:
+        h = item['hash']
+        if h in seen_hashes:
+            continue
+        seen_hashes.add(h)
+        dedup.append(item)
+
+    # Sort final list by REAL PS5 save timestamp (newest played save first!), fallback to mtime
+    dedup.sort(key=lambda x: (x['savedAtTs'] or 0.0, x['mtime']), reverse=True)
+    for idx, item in enumerate(dedup):
         item['index'] = idx
-    return found
+    return dedup
 
 
 def build_report(save_path: Path, meta: dict):
@@ -1244,7 +1282,8 @@ def build_report(save_path: Path, meta: dict):
         'errors': errors,
     }
 
-    record_snapshot(report)
+    if meta.get('index', 0) == 0:
+        record_snapshot(report)
     REPORT_CACHE[cache_key] = report
     return report
 
@@ -1330,7 +1369,8 @@ def record_snapshot(report):
                 'done': bool(ln.get('done')),
             }
         snap = {
-            'recordedAt': datetime.now().strftime('%d/%m/%Y %H:%M'),
+            'recordedAt': meta.get('mtimeIso') or datetime.now().strftime('%d/%m/%Y %H:%M'),
+            'savedAt': meta.get('savedAt') or '',
             'session': meta.get('session') or '',
             'slot': meta.get('slot') or '',
             'subtitle': meta.get('subtitle') or '',
@@ -1346,15 +1386,16 @@ def record_snapshot(report):
         hist = _load_history_raw()
         if hist:
             last = hist[-1]
+            # Never append a duplicate snapshot or an older regression from opening an old slot
             same_sig = (
-                last.get('session') == snap['session']
-                and last.get('slot') == snap['slot']
-                and last.get('overall') == snap['overall']
+                last.get('overall') == snap['overall']
                 and last.get('challengesDone') == snap['challengesDone']
                 and last.get('stuntsTotal') == snap['stuntsTotal']
                 and last.get('totalMoney') == snap['totalMoney']
             )
             if same_sig:
+                return
+            if snap['overall'] + 0.5 < float(last.get('overall') or 0):
                 return
         hist.append(snap)
         hist = hist[-50:]  # keep last 50 snapshots

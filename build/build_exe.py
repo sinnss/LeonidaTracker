@@ -7,7 +7,7 @@ import zlib
 import zipfile
 from pathlib import Path
 
-APP_VERSION = '2.6.0'
+APP_VERSION = '2.6.1'
 BUILD_VERSION = f'{APP_VERSION}-sg1.62.0'
 TRACKER_DIR = Path(__file__).resolve().parent.parent
 SG_APP_DIR = (
@@ -73,7 +73,7 @@ def build_payload(zip_path: Path):
         'build.json', 'relay.token', 'LICENSE', 'NOTICE', 'CREDITS.md', 'requirements.txt',
     ]
     sg_dirs = ['python', 'engine', 'vendor']
-    sg_map_files = ['gamemap.bin.gz', 'world.bin.gz', 'leonida.json', 'places.json', 'land.webp']
+    sg_map_files = ['gamemap.bin.gz', 'world.bin.gz', 'ground.bin.gz', 'leonida.json', 'places.json', 'land.webp']
 
     count = 0
     with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:

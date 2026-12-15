@@ -1220,10 +1220,12 @@
         return;
       }
       STATE.exploreNoSave = false;
+      if (STATE.selectedIndex >= STATE.saves.length) STATE.selectedIndex = 0;
       sel.innerHTML = STATE.saves.map((s, i) => {
-        const tag = s.isAutosave ? 'Sauvegarde auto' : s.slot;
+        const slotShort = s.isAutosave ? 'Auto' : String(s.slot || '').replace(/^sdimg_SAVEDATASARC0*/i, 'Slot ');
         const pct = s.overall != null ? ` (${String(s.overall).replace('.', ',')} %)` : '';
-        return `<option value="${i}">${esc(s.subtitle || tag)}${pct} — ${esc(s.mtimeIso)}</option>`;
+        const dt = s.savedAtLocal || s.mtimeIso || '';
+        return `<option value="${i}">${esc(s.subtitle || slotShort)}${pct} • ${esc(slotShort)} • ${esc(dt)}</option>`;
       }).join('');
       sel.value = String(STATE.selectedIndex);
       await loadReport(STATE.selectedIndex);
