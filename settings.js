@@ -66,6 +66,7 @@ window.LeonidaSettings = (() => {
     mapPinSize: 'normal',     // 'small' | 'normal' | 'large'
     mapTourStops: 10,         // 5 | 10 | 15 | 20
     mapAutoCenterPlayer: true,
+    mapAutoPhotos: true,      // charge photos & guides vidéo sur la carte
 
     // Coach IA & Ollama / LM Studio
     coachMode: 'auto',        // 'auto' | 'builtin' | 'ollama' | 'lmstudio'
@@ -359,6 +360,14 @@ window.LeonidaSettings = (() => {
               <div class="set-desc">Affiche le repère GPS de Lucia/Jason et les distances en mètres.</div>
             </div>
             <input type="checkbox" id="set-mapAutoCenterPlayer" ${cfg.mapAutoCenterPlayer ? 'checked' : ''} class="set-chk" />
+          </div>
+
+          <div class="set-row">
+            <div>
+              <div class="set-lbl">📸 Photos & guides vidéo en direct sur la carte</div>
+              <div class="set-desc">Affiche automatiquement des captures d'écran & vidéos guides quand tu cliques sur un point de la carte.</div>
+            </div>
+            <input type="checkbox" id="set-mapAutoPhotos" ${cfg.mapAutoPhotos !== false ? 'checked' : ''} class="set-chk" />
           </div>
         </div>
       `;
@@ -682,6 +691,7 @@ window.LeonidaSettings = (() => {
     bindVal('set-mapPinSize', 'mapPinSize');
     bindVal('set-mapTourStops', 'mapTourStops', Number);
     bindChk('set-mapAutoCenterPlayer', 'mapAutoCenterPlayer');
+    bindChk('set-mapAutoPhotos', 'mapAutoPhotos');
 
     bindVal('set-coachMode', 'coachMode');
     bindVal('set-coachModel', 'coachModel');

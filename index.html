@@ -768,15 +768,69 @@
       position: absolute;
       left: 14px;
       bottom: 44px;
-      width: 310px;
+      width: 370px;
       max-width: calc(100% - 28px);
-      background: rgba(15, 20, 34, 0.96);
+      max-height: calc(100% - 96px);
+      overflow-y: auto;
+      background: rgba(15, 20, 34, 0.97);
       backdrop-filter: blur(12px);
       border: 1px solid var(--border-strong);
-      border-radius: 12px;
-      padding: 14px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      border-radius: 14px;
+      padding: 13px;
+      box-shadow: 0 14px 38px rgba(0, 0, 0, 0.65);
       z-index: 6;
+    }
+    .loc-media-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .loc-photo-thumb {
+      position: relative;
+      aspect-ratio: 16 / 10;
+      border-radius: 7px;
+      overflow: hidden;
+      border: 1px solid var(--border-strong);
+      background: #0b0f1c;
+      cursor: pointer;
+    }
+    .loc-photo-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform .2s ease;
+    }
+    .loc-photo-thumb:hover img { transform: scale(1.06); }
+    .loc-photo-thumb:hover { border-color: var(--cyan); }
+    .loc-vid-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-top: 6px;
+    }
+    .loc-vid-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 7px;
+      border-radius: 8px;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      text-align: left;
+      color: var(--text);
+      width: 100%;
+    }
+    .loc-vid-row:hover { border-color: var(--pink); background: rgba(255,95,135,0.12); }
+    .loc-vid-thumb {
+      width: 68px;
+      height: 40px;
+      border-radius: 5px;
+      object-fit: cover;
+      flex-shrink: 0;
+      background: #000;
     }
 
     /* Ctrl+K Universal Palette, Floating Timer & Toast */

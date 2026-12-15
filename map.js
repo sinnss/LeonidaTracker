@@ -922,6 +922,277 @@ window.LeonidaMap = (() => {
     return best;
   }
 
+  const _mediaMemCache = new Map();
+  let _mediaReqSeq = 0;
+
+  function findNearestAreaName(x, y) {
+    const places = Array.isArray(M.leonida?.places) ? M.leonida.places : [];
+    let best = null;
+    let bestD = Infinity;
+    for (const pl of places) {
+      if (!Number.isFinite(pl.x) || !Number.isFinite(pl.y)) continue;
+      if (pl.kind === 'county') continue;
+      const d = Math.hypot(pl.x - x, pl.y - y);
+      if (d < bestD) { bestD = d; best = pl.name; }
+    }
+    return best || '';
+  }
+
+  function altitudeHint(z) {
+    const n = Number(z);
+    if (!Number.isFinite(n)) return '';
+    if (n < -1.5) return `🌊 Sous l’eau (${Math.round(n)} m)`;
+    if (n > 22) return `🏢 En hauteur / Toit (+${Math.round(n)} m)`;
+    return `🏠 Niveau sol (${Math.round(n)} m)`;
+  }
+
+  function drawTacticalMiniMap(canvas, p) {
+    if (!canvas || !p || !M.game) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = 342, h = 114;
+    const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext('2d');
+
+    const PAL = M.theme === 'light' ? PAL_LIGHT : PAL_DARK;
+    const G = M.game;
+    const one = 0.72; // Ultra-zoomed ~245m x 82m street & building close-up!
+    const x0 = p.x - (w / 2) * one;
+    const y1 = p.y + (h / 2) * one;
+    const mppCanvas = one / dpr;
+    const q = [x0, y1 - h * one, x0 + w * one, y1];
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = PAL.deep;
+    ctx.fillRect(0, 0, cw, ch);
+
+    ctx.setTransform(1 / mppCanvas, 0, 0, -1 / mppCanvas, -x0 / mppCanvas, y1 / mppCanvas);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    for (const L of G.layers) {
+      if (L.kind >= GM_KIND.building) {
+        if (L.kind !== GM_KIND.building) continue;
+        ctx.fillStyle = PAL.block;
+        ctx.strokeStyle = PAL.blockEdge;
+        ctx.lineWidth = Math.min(one * 0.85, 1.3);
+        for (const c of L.chunks) {
+          if (hits(c.box, q, 2)) {
+            const path = areaPath(c);
+            ctx.fill(path, 'evenodd');
+            ctx.stroke(path);
+          }
+        }
+        continue;
+      }
+      ctx.fillStyle = L.kind < GM_KIND.land
+        ? (PAL.depth[L.kind - GM_KIND.depth] || PAL.deep)
+        : ({ [GM_KIND.land]: PAL.land, [GM_KIND.sand]: PAL.sand, [GM_KIND.wild]: PAL.wild, [GM_KIND.park]: PAL.park }[L.kind] || PAL.land);
+      for (const c of L.chunks) {
+        if (hits(c.box, q, PAD)) ctx.fill(areaPath(c), 'evenodd');
+      }
+    }
+
+    const shown = ROAD_ORDER.filter(k => one <= RS[k].far && G.roads[k]?.length);
+    for (const pass of ['edge', 'fill']) {
+      for (const k of shown) {
+        const st = PAL.roads ? { ...RS[k], ...PAL.roads[k] } : RS[k];
+        if (pass === 'edge' && !st.edge) continue;
+        const wFill = Math.max(st.w, st.px * one);
+        const wEdge = wFill + Math.max(2.2, 1.35 * one);
+        ctx.lineWidth = pass === 'edge' ? wEdge : wFill;
+        ctx.strokeStyle = pass === 'edge' ? st.edge : st.fill;
+        ctx.setLineDash(st.dash && pass === 'fill' ? st.dash.map(v => v * Math.max(one, 1)) : []);
+        ctx.lineCap = st.dash ? 'butt' : 'round';
+        for (const s of G.roads[k]) {
+          if (hits(s.box, q, 24)) ctx.stroke(roadPath(s));
+        }
+      }
+    }
+    ctx.setLineDash([]);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Subtle radar rings (35m & 75m)
+    ctx.save();
+    ctx.strokeStyle = 'rgba(56, 232, 255, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.arc(w / 2, h / 2, 35 / one, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(w / 2, h / 2, 75 / one, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+
+    // Target glowing pin + crosshair
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, 12, 0, Math.PI * 2);
+    ctx.fillStyle = (p.color || '#38e8ff') + '38';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, 5.8, 0, Math.PI * 2);
+    ctx.fillStyle = p.color || '#ff5f87';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    // Scale + North indicator
+    ctx.fillStyle = 'rgba(9, 11, 18, 0.80)';
+    ctx.fillRect(6, 6, 124, 18);
+    ctx.fillStyle = '#38e8ff';
+    ctx.font = '700 10px Segoe UI, sans-serif';
+    ctx.fillText('🛰️ Gros plan bâtiment', 11, 18);
+
+    ctx.fillStyle = 'rgba(9, 11, 18, 0.80)';
+    ctx.fillRect(w - 26, 6, 20, 18);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText('N', w - 20, 18);
+    ctx.restore();
+  }
+
+  function openPhotoLightbox(images, startIdx) {
+    let idx = Math.max(0, Math.min(images.length - 1, startIdx || 0));
+    const ov = document.createElement('div');
+    ov.className = 'cmd-overlay';
+    ov.style.paddingTop = '4vh';
+    ov.style.zIndex = '260';
+
+    const drawLb = () => {
+      const im = images[idx];
+      ov.innerHTML = `
+        <div class="card cmd-modal" style="width:860px;max-width:95vw;max-height:90vh;padding:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
+            <div style="font-weight:800;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📸 ${esc(im.title || 'Capture emplacement GTA VI')} (${idx + 1}/${images.length})</div>
+            <button class="btn" id="lb-close" style="padding:4px 10px;">✕ Fermer</button>
+          </div>
+          <div style="position:relative;background:#05070d;border-radius:10px;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:320px;max-height:68vh;">
+            <img src="${esc(im.img)}" onerror="this.src='${esc(im.thumb)}'" style="max-width:100%;max-height:68vh;object-fit:contain;display:block;" />
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;">
+            <div style="display:flex;gap:6px;">
+              <button class="btn" id="lb-prev" ${images.length <= 1 ? 'disabled' : ''}>◀ Précédente</button>
+              <button class="btn" id="lb-next" ${images.length <= 1 ? 'disabled' : ''}>Suivante ▶</button>
+            </div>
+            <div style="font-size:11.5px;color:var(--muted);">Clique en dehors ou appuie sur Échap pour fermer</div>
+          </div>
+        </div>
+      `;
+      ov.querySelector('#lb-close').onclick = () => ov.remove();
+      ov.querySelector('#lb-prev').onclick = () => { idx = (idx - 1 + images.length) % images.length; drawLb(); };
+      ov.querySelector('#lb-next').onclick = () => { idx = (idx + 1) % images.length; drawLb(); };
+    };
+    ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+    document.body.appendChild(ov);
+    drawLb();
+  }
+
+  function openVideoGuideModal(vid) {
+    const ov = document.createElement('div');
+    ov.className = 'cmd-overlay';
+    ov.style.paddingTop = '5vh';
+    ov.style.zIndex = '260';
+    ov.innerHTML = `
+      <div class="card cmd-modal" style="width:860px;max-width:95vw;padding:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
+          <div style="font-weight:800;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">▶️ ${esc(vid.title || 'Guide vidéo GTA VI')}</div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn" id="vid-open-yt" style="font-size:12px;padding:5px 10px;">🌐 Ouvrir sur YouTube</button>
+            <button class="btn" id="vid-close" style="padding:4px 10px;">✕</button>
+          </div>
+        </div>
+        <div style="position:relative;width:100%;aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden;">
+          <iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(vid.id)}?autoplay=1&rel=0" style="width:100%;height:100%;border:0;" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+        </div>
+      </div>
+    `;
+    ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+    ov.querySelector('#vid-close').onclick = () => ov.remove();
+    ov.querySelector('#vid-open-yt').onclick = () => {
+      fetch('/api/system/open-url', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: vid.url }) });
+    };
+    document.body.appendChild(ov);
+  }
+
+  async function loadPinMediaInto(hostEl, p, areaName) {
+    if (!hostEl || !p) return;
+    const seq = ++_mediaReqSeq;
+    const catEn = M.catsById[p.catId]?.name || p.catName || '';
+    const cacheKey = `${p.title}|${catEn}|${areaName}`.toLowerCase();
+
+    const renderMedia = (data) => {
+      if (seq !== _mediaReqSeq || !document.body.contains(hostEl)) return;
+      const imgs = data.images || [];
+      const vids = data.videos || [];
+      if (!imgs.length && !vids.length) {
+        hostEl.innerHTML = `
+          <div style="font-size:11.5px;color:var(--muted);display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span>Aucune image directe trouvée hors-ligne.</span>
+            <div style="display:flex;gap:5px;">
+              <button class="btn" id="pm-more-img" style="padding:3px 7px;font-size:11px;">🔍 Google Images</button>
+              <button class="btn" id="pm-more-vid" style="padding:3px 7px;font-size:11px;">▶️ YouTube</button>
+            </div>
+          </div>
+        `;
+      } else {
+        hostEl.innerHTML = `
+          ${imgs.length ? `
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:11.5px;font-weight:700;color:var(--cyan);">📸 Photos de l’emplacement (cliquer pour agrandir)</span>
+              <button class="btn" id="pm-more-img" style="padding:2px 6px;font-size:10.5px;">+ Photos</button>
+            </div>
+            <div class="loc-media-grid">
+              ${imgs.slice(0, 6).map((im, i) => `
+                <div class="loc-photo-thumb" data-lb-idx="${i}" title="${esc(im.title || '')}">
+                  <img src="${esc(im.thumb)}" loading="lazy" alt="" onerror="this.parentElement.style.display='none'" />
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+          ${vids.length ? `
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
+              <span style="font-size:11.5px;font-weight:700;color:var(--pink);">▶️ Guides vidéo exacts</span>
+              <button class="btn" id="pm-more-vid" style="padding:2px 6px;font-size:10.5px;">+ Vidéos</button>
+            </div>
+            <div class="loc-vid-list">
+              ${vids.slice(0, 2).map((v, vi) => `
+                <button class="loc-vid-row" data-vid-idx="${vi}">
+                  <img class="loc-vid-thumb" src="${esc(v.thumb)}" loading="lazy" alt="" />
+                  <div style="font-size:11.5px;font-weight:600;line-height:1.3;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${esc(v.title)}</div>
+                </button>
+              `).join('')}
+            </div>
+          ` : ''}
+        `;
+      }
+      hostEl.querySelectorAll('[data-lb-idx]').forEach(el => {
+        el.onclick = () => openPhotoLightbox(imgs, Number(el.dataset.lbIdx));
+      });
+      hostEl.querySelectorAll('[data-vid-idx]').forEach(el => {
+        el.onclick = () => openVideoGuideModal(vids[Number(el.dataset.vidIdx)]);
+      });
+      const bImg = hostEl.querySelector('#pm-more-img');
+      if (bImg && data.googleImagesUrl) bImg.onclick = () => fetch('/api/system/open-url', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: data.googleImagesUrl }) });
+      const bVid = hostEl.querySelector('#pm-more-vid');
+      if (bVid && data.youtubeSearchUrl) bVid.onclick = () => fetch('/api/system/open-url', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: data.youtubeSearchUrl }) });
+    };
+
+    if (_mediaMemCache.has(cacheKey)) {
+      renderMedia(_mediaMemCache.get(cacheKey));
+      return;
+    }
+
+    hostEl.innerHTML = '<div style="font-size:11.5px;color:var(--muted);padding:4px 0;">📸 Recherche des photos & guides vidéo de cet emplacement…</div>';
+    try {
+      const qs = new URLSearchParams({ q: p.title || '', cat: catEn, area: areaName || '' });
+      const r = await fetch('/api/location-media?' + qs.toString());
+      const data = await r.json();
+      _mediaMemCache.set(cacheKey, data);
+      renderMedia(data);
+    } catch (_) {
+      if (seq === _mediaReqSeq) hostEl.innerHTML = '<div style="font-size:11.5px;color:var(--muted);">Mode hors-ligne : vue satellite gros plan disponible ci-dessus.</div>';
+    }
+  }
+
   function renderPopup() {
     const box = document.getElementById('map-popup');
     if (!box) return;
@@ -930,11 +1201,15 @@ window.LeonidaMap = (() => {
     const isChecked = M.checked.has(p.key);
     const si = p.saveInfo;
     const distTxt = distFromPlayer(p.x, p.y);
+    const areaName = findNearestAreaName(p.x, p.y);
+    const altTxt = altitudeHint(p.z);
+    const autoPhotos = window.LeonidaSettings ? (window.LeonidaSettings.get('mapAutoPhotos') !== false) : true;
+
     let saveBadge = '';
     if (si) {
-      if (si.status === 'done') saveBadge = `<div class="tip-box" style="border-color:#22c55e;background:rgba(34,197,94,0.14);color:#86efac;"><b>✅ Validé dans ta save PS5</b>${si.detail ? ' — ' + esc(si.detail) : ''}</div>`;
-      else if (si.status === 'partial') saveBadge = `<div class="tip-box" style="border-color:#f59e0b;background:rgba(245,158,11,0.14);color:#fde68a;"><b>🔄 Entamé dans ta save PS5</b>${si.detail ? ' — ' + esc(si.detail) : ''}</div>`;
-      else saveBadge = `<div class="tip-box" style="border-color:#f43f5e;background:rgba(244,63,94,0.12);color:#fda4af;"><b>❌ Pas encore fait dans ta save PS5</b>${si.detail ? ' — ' + esc(si.detail) : ''}</div>`;
+      if (si.status === 'done') saveBadge = `<div class="tip-box" style="margin-top:8px;border-color:#22c55e;background:rgba(34,197,94,0.14);color:#86efac;font-size:12px;"><b>✅ Validé dans ta save PS5</b>${si.detail ? ' — ' + esc(si.detail) : ''}</div>`;
+      else if (si.status === 'partial') saveBadge = `<div class="tip-box" style="margin-top:8px;border-color:#f59e0b;background:rgba(245,158,11,0.14);color:#fde68a;font-size:12px;"><b>🔄 Entamé dans ta save PS5</b>${si.detail ? ' — ' + esc(si.detail) : ''}</div>`;
+      else saveBadge = `<div class="tip-box" style="margin-top:8px;border-color:#f43f5e;background:rgba(244,63,94,0.12);color:#fda4af;font-size:12px;"><b>❌ Pas encore fait dans ta save PS5</b>${si.detail ? ' — ' + esc(si.detail) : ''}</div>`;
     }
     let extraTip = '';
     if (p.catId === 'cards') {
@@ -952,20 +1227,31 @@ window.LeonidaMap = (() => {
     } else if (p.catId === 'standouts') {
       extraTip = '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">💡 <b>Véhicule rare :</b> scanne-le avec WAiNK (200 véhicules requis pour le 100 %) ou gare-le au garage !</div>';
     }
+
     box.style.display = 'block';
     box.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
         <div>
           <span class="badge" style="background:${esc(p.color)}26;color:${esc(p.color)};border:1px solid ${esc(p.color)}66;">${esc(p.catName)}</span>
-          <div style="font-weight:800;font-size:15px;margin-top:6px;">${esc(p.title)}</div>
-          <div style="font-size:12px;color:var(--muted);margin-top:2px;">Coords : X ${Math.round(p.x)}, Y ${Math.round(p.y)}, Z ${Math.round(p.z)}</div>
-          ${distTxt ? `<div style="font-size:12px;color:var(--cyan);margin-top:2px;">🧭 ${esc(distTxt)}</div>` : ''}
+          ${areaName ? `<span class="badge b-info" style="margin-left:4px;">📍 ${esc(areaName)}</span>` : ''}
+          <div style="font-weight:800;font-size:15px;margin-top:5px;">${esc(p.title)}</div>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">
+            ${altTxt ? `<b>${esc(altTxt)}</b> • ` : ''}X ${Math.round(p.x)}, Y ${Math.round(p.y)}
+          </div>
+          ${distTxt ? `<div style="font-size:11.5px;color:var(--cyan);margin-top:2px;">🧭 ${esc(distTxt)}</div>` : ''}
         </div>
         <button class="btn" id="map-pop-close" style="padding:4px 9px;">✕</button>
       </div>
+
+      <canvas id="map-pop-mini" style="width:100%;height:112px;border-radius:9px;border:1px solid var(--border-strong);margin-top:8px;display:block;cursor:pointer;" title="Cliquer pour zoomer sur cet emplacement"></canvas>
+
+      <div id="map-pop-media" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
+        ${autoPhotos ? '' : '<button class="btn" id="map-pop-load-media" style="width:100%;font-size:12px;">📸 Charger les photos & guides vidéo (Internet)</button>'}
+      </div>
+
       ${saveBadge}
       ${extraTip}
-      <div style="display:flex;gap:6px;margin-top:12px;">
+      <div style="display:flex;gap:6px;margin-top:10px;">
         <button class="btn ${isChecked ? '' : 'btn-primary'}" id="map-pop-toggle" style="flex:1;">
           ${isChecked ? '↩️ Retirer coche' : '✅ Cocher fait'}
         </button>
@@ -973,10 +1259,23 @@ window.LeonidaMap = (() => {
         <button class="btn" id="map-pop-zoom" title="Zoomer sur ce lieu">🎯</button>
       </div>
     `;
+
+    const miniC = document.getElementById('map-pop-mini');
+    drawTacticalMiniMap(miniC, p);
+    if (miniC) miniC.onclick = () => centerOn(p.x, p.y, 0.8);
+
+    const mediaHost = document.getElementById('map-pop-media');
+    if (autoPhotos) {
+      loadPinMediaInto(mediaHost, p, areaName);
+    } else {
+      const loadBtn = document.getElementById('map-pop-load-media');
+      if (loadBtn) loadBtn.onclick = () => loadPinMediaInto(mediaHost, p, areaName);
+    }
+
     document.getElementById('map-pop-close').onclick = () => { M.selectedPin = null; renderPopup(); scheduleDraw(); };
-    document.getElementById('map-pop-zoom').onclick = () => centerOn(p.x, p.y, 1.0);
+    document.getElementById('map-pop-zoom').onclick = () => centerOn(p.x, p.y, 0.8);
     document.getElementById('map-pop-copy').onclick = () => {
-      const txt = `${p.title} (${p.catName}) — X:${Math.round(p.x)} Y:${Math.round(p.y)} Z:${Math.round(p.z)}`;
+      const txt = `${p.title} (${p.catName}${areaName ? ' — ' + areaName : ''}) — X:${Math.round(p.x)} Y:${Math.round(p.y)} Z:${Math.round(p.z)}`;
       navigator.clipboard?.writeText(txt).then(() => window.GTA6Tools?.toast?.('📋 Coordonnées copiées !'));
     };
     document.getElementById('map-pop-toggle').onclick = () => {
