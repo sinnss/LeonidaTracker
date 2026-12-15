@@ -288,8 +288,8 @@ CHECKLIST_FR = {
     'underwater': 'Découvertes sous-marines',
     'magazines': 'Magazines, livres & comics trouvés',
     'meditation': 'Spots de méditation terminés',
-    'flamingos_or_playlists_1': 'Flamants de cocaïne détruits / Playlists uniques (1)',
-    'flamingos_or_playlists_2': 'Flamants de cocaïne détruits / Playlists uniques (2)',
+    'flamingos_or_playlists_1': 'Flamants de cocaïne détruits',
+    'flamingos_or_playlists_2': 'Playlists musicales uniques',
     'styles': 'Styles découverts',
     'races': 'Courses uniques remportées',
     'racechallenges': 'Médailles d’or — Défis de course',
@@ -305,6 +305,86 @@ CHECKLIST_FR = {
     'vehicles': 'Véhicules de base découverts',
     'weapons': 'Armes standards découvertes',
     'animals': 'Animaux découverts',
+}
+
+CHECKLIST_GROUP_FR = {
+    'story': 'Histoire & Missions',
+    'optionaltasks': 'Histoire & Missions',
+    'gangs': 'Crime, Gangs & Braquages',
+    'bankjobs': 'Crime, Gangs & Braquages',
+    'paydayloans': 'Crime, Gangs & Braquages',
+    'smashngrabs': 'Crime, Gangs & Braquages',
+    'stickups': 'Crime, Gangs & Braquages',
+    'vaults': 'Crime, Gangs & Braquages',
+    'narcotics': 'Crime, Gangs & Braquages',
+    'jewelry': 'Crime, Gangs & Braquages',
+    'markedbills': 'Crime, Gangs & Braquages',
+    'vehiclesfenced': 'Crime, Gangs & Braquages',
+    'kenton': 'Collectibles & Exploration',
+    'cardsets': 'Collectibles & Exploration',
+    'waink': 'Collectibles & Exploration',
+    'underwater': 'Collectibles & Exploration',
+    'magazines': 'Collectibles & Exploration',
+    'meditation': 'Collectibles & Exploration',
+    'flamingos_or_playlists_1': 'Collectibles & Exploration',
+    'flamingos_or_playlists_2': 'Collectibles & Exploration',
+    'styles': 'Collectibles & Exploration',
+    'races': 'Activités, Courses & Cascades',
+    'racechallenges': 'Activités, Courses & Cascades',
+    'shootingranges': 'Activités, Courses & Cascades',
+    'videogames': 'Activités, Courses & Cascades',
+    'pool': 'Activités, Courses & Cascades',
+    'minigolf': 'Activités, Courses & Cascades',
+    'hoops': 'Activités, Courses & Cascades',
+    'drones': 'Activités, Courses & Cascades',
+    'stunts': 'Activités, Courses & Cascades',
+    'challenges': 'Défis & Chasse',
+    'bret': 'Défis & Chasse',
+    'vehicles': 'Compendium',
+    'weapons': 'Compendium',
+    'animals': 'Compendium',
+}
+
+FENCING_FR = {
+    'narcotics': 'Recel de stupéfiants',
+    'jewelry': 'Recel de bijoux',
+    'markedbills': 'Blanchiment de billets marqués',
+    'vehicles': 'Recel de véhicules',
+    'vehiclesfenced': 'Recel de véhicules',
+}
+
+DRONE_VENUE_NAMES = {
+    'ambrosia': 'Ambrosia',
+    'balsero': 'Balsero',
+    'buckskinswamp': 'Buckskin Swamp',
+    'capri': 'Capri',
+    'daltonisland': 'Dalton Island',
+    'downtown': 'Downtown Vice City',
+    'draperisland': 'Draper Island',
+    'hamlet': 'Hamlet',
+    'millport': 'Millport',
+    'moreausawmill': 'Moreau Sawmill',
+    'portgellhorn': 'Port Gellhorn',
+    'vicebeach': 'Vice Beach',
+    'waningsands': 'Waning Sands',
+    'watsonbay': 'Watson Bay',
+}
+
+POOL_VENUE_NAMES = {
+    'pooldelights': 'Delights',
+    'poolkowaachobee': 'Kowaachobee',
+    'poolrustyanchor': 'The Rusty Anchor',
+    'poolskeetersbar': "Skeeter's Bar",
+    'poolthethirstywolf': 'The Thirsty Wolf',
+    'poolzoticos': "Zotico's",
+    '02ee1e5a': 'Adversaire secret',
+}
+
+SHOOTING_TIER_FR = {
+    'beginner': 'Débutant',
+    'intermediate': 'Intermédiaire',
+    'advanced': 'Avancé',
+    'expert': 'Expert',
 }
 
 STUNT_FR = {
@@ -751,7 +831,7 @@ def build_report(save_path: Path, meta: dict):
     for ln in ck.get('lines', []):
         item = dict(ln)
         item['labelFr'] = CHECKLIST_FR.get(ln['key'], ln['label'])
-        item['sectionFr'] = SECTION_FR.get(ln['section'], ln['section'])
+        item['sectionFr'] = CHECKLIST_GROUP_FR.get(ln['key'], SECTION_FR.get(ln['section'], ln['section']))
         item['mapCat'] = guides.CHECKLIST_MAP_CAT.get(ln['key'])
         ck_lines.append(item)
 
@@ -825,7 +905,7 @@ def build_report(save_path: Path, meta: dict):
         sg.pop('doneKeys', None)
         stunt_groups.append(sg)
 
-    # Enrich activities2
+    # Enrich activities2 with clean human-readable labels, medals & real completion states
     act2_raw = parts.get('activities2') or {}
     act2_map = {
         'videogames': 'arcade', 'races': 'races', 'racechallenges': 'races',
@@ -834,19 +914,100 @@ def build_report(save_path: Path, meta: dict):
     }
     act2_lines = []
     for ln in act2_raw.get('lines') or []:
+        akey = ln.get('key')
+        raw_items = ln.get('items') or []
+        clean_items = []
+        summary_meta = None
+
+        if akey == 'drones':
+            for it in raw_items:
+                vid = str(it.get('id') or '')
+                routes = it.get('routes') or []
+                rc = int(it.get('routesCompleted') or 0)
+                topfun_ok = rc > 0 or any((rt.get('state') or 0) >= 3 for rt in routes)
+                clean_items.append({
+                    'id': vid,
+                    'label': DRONE_VENUE_NAMES.get(vid, vid.replace('_', ' ').title()),
+                    'routesCompleted': rc,
+                    'routesTotal': len(routes) or 3,
+                    'routes': routes,
+                    'topFunWon': topfun_ok,
+                    'completed': rc >= (len(routes) or 3),
+                })
+            won_venues = sum(1 for x in clean_items if x['topFunWon'])
+            summary_meta = f"{won_venues}/{len(clean_items)} lieux Top Fun gagnés • {ln.get('done', 0)}/{ln.get('of', 42)} tracés complets (100 %)"
+        elif akey == 'shootingranges':
+            for it in raw_items:
+                rlbl = it.get('rangeLabel') or it.get('range') or it.get('id')
+                tier = SHOOTING_TIER_FR.get(str(it.get('tier') or '').lower(), str(it.get('tier') or ''))
+                vname = 'Griffin' if it.get('venue') == 'griffin' else ('Rodgers Ranch' if it.get('venue') == 'rodgers' else str(it.get('venue') or ''))
+                mname = str(it.get('medalName') or 'none').lower()
+                clean_items.append({
+                    'id': it.get('id'),
+                    'label': f"{rlbl} — {tier}" if tier else rlbl,
+                    'rangeLabel': rlbl,
+                    'venue': it.get('venue'),
+                    'venueLabel': vname,
+                    'medalName': mname,
+                    'gold': mname == 'gold',
+                    'bestScore': it.get('bestScore'),
+                    'completed': mname == 'gold',
+                })
+            g_cnt = sum(1 for x in clean_items if x['medalName'] == 'gold')
+            s_cnt = sum(1 for x in clean_items if x['medalName'] == 'silver')
+            b_cnt = sum(1 for x in clean_items if x['medalName'] == 'bronze')
+            summary_meta = f"🥇 {g_cnt} Or • 🥈 {s_cnt} Argent • 🥉 {b_cnt} Bronze (sur {len(clean_items)} défis)"
+        elif akey == 'pool':
+            for it in raw_items:
+                pid = str(it.get('id') or '')
+                won = bool(it.get('flag') or (it.get('gamesWon') or 0) > 0)
+                clean_items.append({
+                    'id': pid,
+                    'label': POOL_VENUE_NAMES.get(pid, pid),
+                    'flag': bool(it.get('flag')),
+                    'gamesWon': int(it.get('gamesWon') or 0),
+                    'won': won,
+                    'completed': won,
+                })
+        elif akey == 'videogames':
+            for it in raw_items:
+                clean_items.append({
+                    'id': it.get('id'),
+                    'label': it.get('label') or it.get('id'),
+                    'started': bool(it.get('started')),
+                    'completed': bool(it.get('completed')),
+                })
+            st_n = sum(1 for x in clean_items if x['started'])
+            cp_n = sum(1 for x in clean_items if x['completed'])
+            summary_meta = f"{st_n}/{len(clean_items)} lancées (100 %) • {cp_n}/{len(clean_items)} terminées jusqu’au bout (Trophée Stick Fiddler)"
+        elif akey == 'races':
+            won_n = sum(1 for it in raw_items if (it.get('won') or 0) > 0)
+            played_n = sum(1 for it in raw_items if (it.get('played') or 0) > 0)
+            summary_meta = f"{won_n} courses uniques gagnées • {played_n} essayées (sur {len(raw_items)} tracés dans le jeu) — 30 requis pour le 100 %, 20 pour le trophée"
+            clean_items = []
+        elif akey == 'racechallenges':
+            g_cnt = sum(1 for it in raw_items if it.get('gold') or it.get('medalName') == 'gold')
+            s_cnt = sum(1 for it in raw_items if it.get('medalName') == 'silver')
+            b_cnt = sum(1 for it in raw_items if it.get('medalName') == 'bronze')
+            summary_meta = f"🥇 {g_cnt} Or • 🥈 {s_cnt} Argent • 🥉 {b_cnt} Bronze (sur {len(raw_items)} défis — 10 Or requis pour le 100 %)"
+            clean_items = []
+        else:
+            clean_items = raw_items
+
         al = {
-            'key': ln.get('key'),
+            'key': akey,
             'label': ln.get('label'),
-            'labelFr': ACT2_FR.get(ln.get('key'), ln.get('label')),
-            'mapCat': act2_map.get(ln.get('key')),
+            'labelFr': ACT2_FR.get(akey, ln.get('label')),
+            'mapCat': act2_map.get(akey),
             'done': ln.get('done', 0),
             'of': ln.get('of') or ln.get('itemsTotal') or 0,
             'itemsTotal': ln.get('itemsTotal', 0),
-            'items': ln.get('items') or [],
+            'summaryText': summary_meta,
+            'items': clean_items,
         }
         act2_lines.append(al)
 
-    # Enrich collectibles
+    # Enrich collectibles (clean, zero weird mixed buckets!)
     col_raw = parts.get('collectibles') or {}
     col_map = {
         'magazines': 'reading', 'bookswaps': 'book-swaps', 'cards': 'cards',
@@ -854,14 +1015,16 @@ def build_report(save_path: Path, meta: dict):
         'underwater': 'underwater', 'waink': 'landmarks', 'playlists': 'playlists',
         'kenton': 'kenton', 'extras': 'doubloons',
     }
+    col_by_key = {}
     col_cats = []
     for c in col_raw.get('categories') or []:
+        ck_key = c.get('key')
         line_info = c.get('line') or {}
-        col_cats.append({
-            'key': c.get('key'),
+        rec = {
+            'key': ck_key,
             'label': c.get('label'),
-            'labelFr': COLLECTIBLE_FR.get(c.get('key'), c.get('label')),
-            'mapCat': col_map.get(c.get('key')),
+            'labelFr': COLLECTIBLE_FR.get(ck_key, c.get('label')),
+            'mapCat': col_map.get(ck_key),
             'found': c.get('found', 0),
             'entries': c.get('entries', 0),
             'checklistValue': line_info.get('value'),
@@ -869,7 +1032,129 @@ def build_report(save_path: Path, meta: dict):
             'checklistPercent': line_info.get('percent'),
             'named': list((c.get('named') or {}).keys()) if isinstance(c.get('named'), dict) else [],
             'sets': c.get('sets'),
-        })
+        }
+        col_by_key[ck_key] = rec
+        col_cats.append(rec)
+
+    ck_lookup_early = {ln['key']: ln for ln in ck_lines}
+    col_other_early = col_raw.get('other') or {}
+    gd_early = col_other_early.get('goldDoubloons') or {}
+    gd_found_n = len(gd_early.get('foundNumbers') or []) if isinstance(gd_early, dict) else 0
+    gd_total_n = int(gd_early.get('total') or 25) if isinstance(gd_early, dict) else 25
+
+    def _c_rec(k):
+        return col_by_key.get(k) or {}
+
+    collectibles_clean = {
+        'required100': [
+            {
+                'key': 'kenton',
+                'labelFr': 'Collections Kenton',
+                'current': int((ck_lookup_early.get('kenton') or {}).get('value') or 0),
+                'target': int((ck_lookup_early.get('kenton') or {}).get('of') or 5),
+                'unit': 'sets',
+                'detail': f"{_c_rec('kenton').get('found', 0)} / {_c_rec('kenton').get('entries', 34)} objets trouvés",
+                'mapCat': 'kenton',
+            },
+            {
+                'key': 'cardsets',
+                'labelFr': 'Sets de cartes à collectionner',
+                'current': int((ck_lookup_early.get('cardsets') or {}).get('value') or 0),
+                'target': int((ck_lookup_early.get('cardsets') or {}).get('of') or 15),
+                'unit': 'sets',
+                'detail': f"{_c_rec('cards').get('found', 0)} / {_c_rec('cards').get('entries', 480)} cartes (15 sets sur 18 requis)",
+                'mapCat': 'cards',
+            },
+            {
+                'key': 'waink',
+                'labelFr': 'Lieux WAiNK scannés',
+                'current': int((ck_lookup_early.get('waink') or {}).get('value') or 0),
+                'target': int((ck_lookup_early.get('waink') or {}).get('of') or 100),
+                'unit': 'lieux',
+                'detail': '100 lieux requis pour le 100 % et le trophée You WAiNKer!',
+                'mapCat': 'landmarks',
+            },
+            {
+                'key': 'underwater',
+                'labelFr': 'Découvertes sous-marines',
+                'current': int((ck_lookup_early.get('underwater') or {}).get('value') or _c_rec('underwater').get('found', 0)),
+                'target': int((ck_lookup_early.get('underwater') or {}).get('of') or 33),
+                'unit': 'épaves',
+                'detail': 'Épaves, coffres et sites sous-marins à scanner',
+                'mapCat': 'underwater',
+            },
+            {
+                'key': 'magazines',
+                'labelFr': 'Magazines, livres & comics',
+                'current': int((ck_lookup_early.get('magazines') or {}).get('value') or 0),
+                'target': int((ck_lookup_early.get('magazines') or {}).get('of') or 30),
+                'unit': 'trouvés',
+                'detail': f"Magazines : {_c_rec('magazines').get('found', 0)}/{_c_rec('magazines').get('entries', 24)} • Échanges de livres : {_c_rec('bookswaps').get('found', 0)}/{_c_rec('bookswaps').get('entries', 7)}",
+                'mapCat': 'reading',
+            },
+            {
+                'key': 'styles',
+                'labelFr': 'Styles découverts',
+                'current': int((ck_lookup_early.get('styles') or {}).get('value') or 0),
+                'target': int((ck_lookup_early.get('styles') or {}).get('of') or 70),
+                'unit': 'styles',
+                'detail': f"Montres de luxe : {_c_rec('watches').get('found', 0)}/{_c_rec('watches').get('entries', 34)} • Styles magazines : {_c_rec('magazinestyles').get('found', 0)}/{_c_rec('magazinestyles').get('entries', 39)}",
+                'mapCat': 'watches',
+            },
+            {
+                'key': 'flamingos',
+                'labelFr': 'Flamants de cocaïne détruits',
+                'current': int(_c_rec('flamingos').get('found', 0)),
+                'target': 100,
+                'unit': 'flamants',
+                'detail': f"100 requis pour le 100 % (sur {_c_rec('flamingos').get('entries', 125)} emplacements)",
+                'mapCat': 'flamingos',
+            },
+            {
+                'key': 'playlists',
+                'labelFr': 'Playlists musicales uniques',
+                'current': int(_c_rec('playlists').get('found', 0)),
+                'target': 2,
+                'unit': 'playlists',
+                'detail': f"2 requises pour le 100 % (sur {_c_rec('playlists').get('entries', 5)} disponibles)",
+                'mapCat': 'playlists',
+            },
+        ],
+        'bonus': [
+            {
+                'key': 'watches',
+                'labelFr': 'Montres de luxe (détail Styles)',
+                'current': int(_c_rec('watches').get('found', 0)),
+                'target': int(_c_rec('watches').get('entries', 34) or 34),
+                'detail': 'Compte dans la ligne Styles découverts (70 requis)',
+                'mapCat': 'watches',
+            },
+            {
+                'key': 'magazinestyles',
+                'labelFr': 'Styles de magazines (détail Styles)',
+                'current': int(_c_rec('magazinestyles').get('found', 0)),
+                'target': int(_c_rec('magazinestyles').get('entries', 39) or 39),
+                'detail': 'Compte dans la ligne Styles découverts (70 requis)',
+                'mapCat': 'style-magazines',
+            },
+            {
+                'key': 'bookswaps',
+                'labelFr': 'Échanges de livres (Book Swaps)',
+                'current': int(_c_rec('bookswaps').get('found', 0)),
+                'target': int(_c_rec('bookswaps').get('entries', 7) or 7),
+                'detail': 'Compte dans la ligne Magazines, livres & comics (30 requis)',
+                'mapCat': 'book-swaps',
+            },
+            {
+                'key': 'doubloons',
+                'labelFr': 'Doublons d’or (Bonus hors 100 %)',
+                'current': gd_found_n,
+                'target': gd_total_n,
+                'detail': 'Collectible bonus caché de Leonida',
+                'mapCat': 'doubloons',
+            },
+        ],
+    }
 
     # Enrich compendium (animals, vehicles, weapons)
     comp_raw = parts.get('compendium') or {}
@@ -951,7 +1236,8 @@ def build_report(save_path: Path, meta: dict):
     fence_lines_out = []
     for fln in (parts.get('fencing') or {}).get('lines') or []:
         f2 = dict(fln)
-        f2['labelFr'] = CHECKLIST_FR.get(fln.get('key'), fln.get('label'))
+        fk = str(fln.get('key') or '')
+        f2['labelFr'] = FENCING_FR.get(fk, CHECKLIST_FR.get(fk, fln.get('label')))
         fence_lines_out.append(f2)
 
     # Hoops scored vs total per county
@@ -1050,20 +1336,43 @@ def build_report(save_path: Path, meta: dict):
         done_c = sum(1 for m in items if 'not done' not in str(m.get('state') or 'not done').lower())
         return done_c, len(items)
 
-    # Distinct activity types played for Master of None
+    # Distinct activity types played for Master of None (with EXACT missing activity names!)
     act_types_played = 0
     act_types_total = 0
+    missing_act_names = []
+    act_short_fr = {
+        'videogames': 'Borne d’arcade',
+        'races': 'Course',
+        'racechallenges': 'Défi de course',
+        'shootingranges': 'Stand de tir',
+        'pool': 'Billard',
+        'minigolf': 'Mini-golf',
+        'drones': 'Course de drone',
+        'bret': 'Chasse (Bret)',
+    }
     for ln in (act2_lines or []):
+        ak = ln.get('key')
+        if ak in ('racechallenges', 'bret'):
+            continue  # Not separate map activity types for Master of None
         act_types_total += 1
         if (ln.get('done') or 0) > 0:
             act_types_played += 1
+        else:
+            missing_act_names.append(act_short_fr.get(ak, ln.get('labelFr') or ak))
     act_types_total += 3  # hoops, gyms, meditation
     if (hoops_raw.get('scored') or 0) > 0:
         act_types_played += 1
+    else:
+        missing_act_names.append('Basket')
     if any(g.get('owned') for g in ((parts.get('gyms') or {}).get('gyms') or [])):
         act_types_played += 1
-    if (((parts.get('activities') or {}).get('meditation') or {}).get('done') or 0) > 0:
+    else:
+        missing_act_names.append('Salle de sport')
+    med_done_c = len([sp for sp in (((parts.get('activities') or {}).get('meditation') or {}).get('spots') or []) if sp.get('done')])
+    if med_done_c > 0 or (((parts.get('activities') or {}).get('meditation') or {}).get('done') or 0) > 0:
         act_types_played += 1
+    else:
+        missing_act_names.append('Méditation')
 
     trophies_out = []
     raw_trophies_list = tr_raw.get('trophies') or []
@@ -1091,6 +1400,8 @@ def build_report(save_path: Path, meta: dict):
             t2['detail'] = {'value': vg_completed, 'of': 1, 'unit': 'count'}
             if vg_completed >= 1:
                 t2['autoSource'] = f'{vg_completed} borne terminée'
+            elif vg_started > 0:
+                t2['missingHint'] = f'{vg_started} borne(s) déjà lancée(s), mais 0 terminée jusqu’au bout — finis n’importe laquelle !'
         elif tid == 'little_boxes' and props_total > 0:
             t2['state'] = 'done' if props_owned >= props_total else ('partial' if props_owned > 0 else 'none')
             t2['detail'] = {'value': props_owned, 'of': props_total, 'unit': 'count'}
@@ -1132,6 +1443,8 @@ def build_report(save_path: Path, meta: dict):
             elif tid == 'master_of_none' and act_types_total > 0:
                 t2['state'] = 'done' if act_types_played >= act_types_total else ('partial' if act_types_played > 0 else 'none')
                 t2['detail'] = {'value': act_types_played, 'of': act_types_total, 'unit': 'count'}
+                if missing_act_names:
+                    t2['missingHint'] = 'Activités pas encore faites : ' + ', '.join(missing_act_names)
             elif tid == 'road_to_rehabilitation':
                 sp = _strand_progress('andy')
                 if sp:
@@ -1160,13 +1473,39 @@ def build_report(save_path: Path, meta: dict):
             if aw_done_flag:
                 t2['state'] = 'done'
                 t2['autoSource'] = t2.get('autoSource') or 'Profil PS5'
+                # Avoid showing a confusing incomplete counter on an already-unlocked PS5 trophy
+                det = t2.get('detail')
+                if isinstance(det, dict) and det.get('of') and (det.get('value') or 0) < det.get('of'):
+                    t2['detail'] = None
+                t2.pop('missingHint', None)
             else:
                 if t2.get('state') == 'done':
-                    # Prevent false positives when the console profile hasn't unlocked the trophy yet
                     det = t2.get('detail') or {}
                     t2['state'] = 'partial' if (det.get('value') or 0) > 0 and tid != 'stick_fiddler' else 'none'
                 elif t2.get('state') is None:
                     t2['state'] = 'none'
+
+        # 4. Crisp actionable missingHint for unobtained progressive trophies
+        if t2.get('state') != 'done' and not t2.get('missingHint'):
+            det = t2.get('detail') or {}
+            if tid == 'maximum_withdrawal' and det.get('of'):
+                left = max(0, int(det['of']) - int(det.get('value') or 0))
+                t2['missingHint'] = f"Plus qu’{left} coffre-fort de grande banque à braquer !" if left == 1 else f"Il reste {left} coffres-forts de grandes banques."
+            elif tid == 'earn_cash_not_kudos' and det.get('of'):
+                left = max(0, int(det['of']) - int(det.get('value') or 0))
+                t2['missingHint'] = f"Il reste {left} courses uniques à gagner."
+            elif tid == 'positive_mental_attitude' and det.get('of'):
+                left = max(0, int(det['of']) - int(det.get('value') or 0))
+                t2['missingHint'] = f"Il reste {left} spots de méditation (18 disponibles sur la carte)."
+            elif tid == 'the_goodtime_state' and det.get('of'):
+                left = max(0, int(det['of']) - int(det.get('value') or 0))
+                t2['missingHint'] = f"Il reste {left} zones de brouillard à survoler en avion/hélico."
+            elif tid == 'the_shootist' and det.get('of'):
+                left = max(0, int(det['of']) - int(det.get('value') or 0))
+                t2['missingHint'] = f"Il reste {left} médailles d’or aux stands de tir (Griffin & Rodgers Ranch)."
+            elif tid == 'one_last_thing' and det.get('of'):
+                left = max(0, int(det['of']) - int(det.get('value') or 0))
+                t2['missingHint'] = f"Il reste {left} défis à valider (priorise les défis faciles dans l’onglet Défis)."
 
         trophies_out.append(t2)
 
@@ -1177,6 +1516,70 @@ def build_report(save_path: Path, meta: dict):
             t2['ps5Award'] = (aw_done >= 54)
             t2['state'] = 'done' if aw_done >= 54 else ('partial' if aw_done > 0 else 'none')
             t2['detail'] = {'value': aw_done, 'of': 54, 'unit': 'count'}
+
+    # Smart "Next Fastest Trophies" recommendations (ranks closest progress + 2-minute quick wins!)
+    quick_win_meta = {
+        'in_the_beginning': (92, '⚡ 30 secondes', 'Commande un cocktail au bar face à Ocean Beach'),
+        'bad_luck_i_guess': (88, '⚡ 1 minute', 'Échoue 1 fois puis réussis au 2e essai'),
+        'ten_pin': (86, '⚡ 1 minute', 'Élimine une cible en attaque de mêlée depuis une moto/voiture'),
+        'gunslinger': (84, '⚡ 2 minutes', 'Aligne 5 kills en un seul Combat Focus (ex. planque de gang)'),
+        'catch_me_if_you_can': (82, '⚡ 2 minutes', 'Vole un avion de ligne prêt à décoller à VCIA'),
+        'a_classic_blitz_play': (80, '⚡ 3 minutes', 'Braque un fourgon blindé et sème la police'),
+        'sneakthief': (78, '⚡ 3 minutes', 'Vide une bijouterie silencieusement sans alarme ni témoin'),
+        'challenging_tank': (76, '⚡ 5 minutes', 'Vole un char Rhino à la base militaire et combats avec'),
+        'stick_fiddler': (85, '⚡ 5 minutes', 'Termine jusqu’au bout 1 seule borne d’arcade'),
+        'fair_game': (83, '⚡ 5 minutes', 'Chasse 1 animal unique pour Bret'),
+    }
+    quick_candidates = []
+    for t2 in trophies_out:
+        if t2.get('state') == 'done' or t2.get('id') == 'vice_got_a_price':
+            continue
+        tid = t2.get('id')
+        det = t2.get('detail') or {}
+        score = 0
+        speed_tag = '🎯 En cours'
+        reason = t2.get('missingHint') or t2.get('reqFr') or t2.get('req') or ''
+        pct = 0.0
+        if det.get('of') and det.get('value') is not None:
+            pct = min(99.0, (float(det['value']) / max(1.0, float(det['of']))) * 100.0)
+            val_i = int(det['value'])
+            of_i = int(det['of'])
+            left = max(0, of_i - val_i)
+            if val_i > 0 and left == 1 and of_i <= 15:
+                score = 99
+                speed_tag = '🔥 Plus qu’1 !'
+            elif val_i > 0 and left <= 2 and of_i <= 12:
+                score = 93
+                speed_tag = f'🔥 Plus que {left} !'
+            elif pct >= 70 and tid != 'a_long_road':
+                score = 80 + pct * 0.12
+                speed_tag = f'🔥 Presque fini ({int(pct)} %)'
+            elif pct >= 45 and tid != 'a_long_road':
+                score = 60 + pct * 0.15
+                speed_tag = f'🔄 Bien avancé ({int(pct)} %)'
+            elif val_i == 0 and of_i == 1:
+                score = 79
+                speed_tag = '🎯 1 seule action'
+        if tid in quick_win_meta:
+            q_score, q_tag, q_reason = quick_win_meta[tid]
+            if q_score > score:
+                score, speed_tag = q_score, q_tag
+                if not t2.get('missingHint'):
+                    reason = q_reason
+        if score > 0:
+            quick_candidates.append({
+                'id': tid,
+                'name': t2.get('name'),
+                'grade': t2.get('grade'),
+                'score': round(score, 1),
+                'speedTag': speed_tag,
+                'reason': reason,
+                'mapCat': t2.get('mapCat'),
+                'tabLink': t2.get('tabLink'),
+                'detail': det if det.get('of') else None,
+            })
+    quick_candidates.sort(key=lambda x: x['score'], reverse=True)
+    quick_next_trophies = quick_candidates[:6]
 
     tr_summary = dict(tr_raw.get('summary') or {})
     tr_summary['autoDone'] = sum(1 for t in trophies_out if t.get('state') == 'done')
@@ -1376,6 +1779,80 @@ def build_report(save_path: Path, meta: dict):
                     }
     if mg_sync:
         map_sync['minigolf'] = mg_sync
+
+    # 7. Shooting Ranges (all 12 individual ranges + Griffin & Rodgers complexes!)
+    sr_sync = {}
+    sr_line = next((ln for ln in (act2_lines or []) if ln.get('key') == 'shootingranges'), None)
+    if sr_line:
+        by_rng = {}
+        by_ven = {}
+        for it in (sr_line.get('items') or []):
+            rl = it.get('rangeLabel')
+            vn = it.get('venue')
+            is_gold = bool(it.get('gold'))
+            if rl:
+                rec = by_rng.setdefault(rl, {'gold': 0, 'total': 0})
+                rec['total'] += 1
+                if is_gold:
+                    rec['gold'] += 1
+            if vn:
+                vrec = by_ven.setdefault(vn, {'gold': 0, 'total': 0})
+                vrec['total'] += 1
+                if is_gold:
+                    vrec['gold'] += 1
+        for rl, rec in by_rng.items():
+            st_lbl = 'done' if rec['gold'] >= rec['total'] else ('partial' if rec['gold'] > 0 else 'todo')
+            sr_sync[_norm(rl)] = {'status': st_lbl, 'detail': f"🥇 {rec['gold']} / {rec['total']} médailles d’or"}
+        if 'griffin' in by_ven:
+            gr = by_ven['griffin']
+            sr_sync[_norm('Griffin Shooting Range')] = {
+                'status': 'done' if gr['gold'] >= gr['total'] else ('partial' if gr['gold'] > 0 else 'todo'),
+                'detail': f"🥇 {gr['gold']} / {gr['total']} Or au complexe Griffin",
+            }
+        if 'rodgers' in by_ven:
+            rr = by_ven['rodgers']
+            sr_sync[_norm('Rodgers Ranch & Shooting Range')] = {
+                'status': 'done' if rr['gold'] >= rr['total'] else ('partial' if rr['gold'] > 0 else 'todo'),
+                'detail': f"🥇 {rr['gold']} / {rr['total']} Or à Rodgers Ranch",
+            }
+    if sr_sync:
+        map_sync['shooting-ranges'] = sr_sync
+
+    # 8. Pool venues (exact sync for named pool bars!)
+    pool_sync = {}
+    pool_map_aliases = {
+        'pooldelights': 'Pool - Delights',
+        'poolkowaachobee': 'Pool - Kowaachobee',
+        'poolrustyanchor': 'Pool - Rusty Anchor',
+        'poolskeetersbar': "Pool - Skeeter's Bar",
+        'poolthethirstywolf': 'Pool - The Thirsty Wolf',
+        'poolzoticos': "Pool - Zotico's",
+    }
+    pool_line = next((ln for ln in (act2_lines or []) if ln.get('key') == 'pool'), None)
+    if pool_line:
+        for it in (pool_line.get('items') or []):
+            map_nm = pool_map_aliases.get(it.get('id'))
+            if map_nm:
+                won = bool(it.get('won'))
+                pool_sync[_norm(map_nm)] = {
+                    'status': 'done' if won else 'todo',
+                    'detail': f"✅ Adversaire battu ({it.get('gamesWon', 0)} victoire(s))" if won else '❌ Pas encore battu au billard',
+                }
+    if pool_sync:
+        map_sync['pool'] = pool_sync
+
+    # 9. Purchasable Garages (Little Boxes sync on map!)
+    gar_sync = {}
+    for prop in (gar_raw.get('properties') or []):
+        plbl = prop.get('label') or prop.get('name')
+        if plbl:
+            owned = bool(prop.get('owned'))
+            gar_sync[_norm(plbl)] = {
+                'status': 'done' if owned else 'todo',
+                'detail': '✅ Garage acheté dans ta save PS5' if owned else '❌ Garage pas encore acheté',
+            }
+    if gar_sync:
+        map_sync['garages-for-sale'] = gar_sync
 
     # 62 GTA VI story-mode cheat codes (read-only live unlock status from PS5 save!)
     cheats_raw = parts.get('cheats') or {}
@@ -1603,6 +2080,7 @@ def build_report(save_path: Path, meta: dict):
             'lines': act2_lines,
         },
         'collectibles': col_cats,
+        'collectiblesClean': collectibles_clean,
         'cardSets': card_sets_list,
         'compendium': comp_groups,
         'vehiclesCompendium': {
@@ -1613,6 +2091,7 @@ def build_report(save_path: Path, meta: dict):
         'trophies': {
             'summary': tr_summary,
             'awards': tr_awards,
+            'quickNext': quick_next_trophies,
             'trophies': trophies_out,
         },
         'player': {

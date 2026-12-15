@@ -1463,15 +1463,31 @@
         return `<div class="empty">Aucune catégorie trouvée avec ce filtre.</div>`;
       }
 
-      const sections = ['Histoire & Tâches', 'Exploration & Activités', 'Découvertes & Compendium'];
-      return sections.map(sec => {
+      const sections = [
+        { key: 'Histoire & Missions', icon: '🎬' },
+        { key: 'Crime, Gangs & Braquages', icon: '🔫' },
+        { key: 'Collectibles & Exploration', icon: '💎' },
+        { key: 'Activités, Courses & Cascades', icon: '🎮' },
+        { key: 'Défis & Chasse', icon: '🏆' },
+        { key: 'Compendium', icon: '📖' },
+      ];
+      const knownKeys = new Set(sections.map(s => s.key));
+      lines.forEach(l => {
+        if (l.sectionFr && !knownKeys.has(l.sectionFr)) {
+          knownKeys.add(l.sectionFr);
+          sections.push({ key: l.sectionFr, icon: '📌' });
+        }
+      });
+      return sections.map(secObj => {
+        const sec = secObj.key;
         const items = lines.filter(l => l.sectionFr === sec);
         if (!items.length) return '';
         const secDone = items.filter(l => l.done).length;
+        const secWeight = items.reduce((a, l) => a + Number(l.weight || 0), 0);
         return `
           <div class="sec-title">
-            <span>${esc(sec)}</span>
-            <span class="badge b-muted">${secDone} / ${items.length} affichées terminées</span>
+            <span>${secObj.icon} ${esc(sec)}</span>
+            <span class="badge ${secDone === items.length ? 'b-done' : 'b-muted'}">${secDone} / ${items.length} terminées • Poids total : ${secWeight} %</span>
           </div>
           <div class="grid-2">
             ${items.map(l => {
@@ -1786,16 +1802,16 @@
         </div>
 
         <div class="sec-title">
-          <span>🧘 Spots de méditation (${medDone} / ${medSpots.length || 15})</span>
+          <span>🧘 Spots de méditation (${medDone} / 15 requis — ${medSpots.length || 18} spots sur la carte)</span>
           <button class="map-link-btn" style="margin:0;" data-openmap="meditations">📍 Voir sur la carte</button>
         </div>
         <div class="row-card ${medDone >= 15 ? 'is-done' : ''}" style="margin-bottom:14px;">
           <div class="row-top">
             <div class="row-title">Spots de méditation complétés</div>
-            <span class="badge ${medDone >= 15 ? 'b-done' : 'b-prog'}">${medDone} / ${medSpots.length || 15}</span>
+            <span class="badge ${medDone >= 15 ? 'b-done' : 'b-prog'}">${medDone} / 15 requis</span>
           </div>
-          <div class="bar"><div class="bar-fill ${medDone >= 15 ? 'done' : ''}" style="width:${Math.min(100, (medDone / Math.max(1, medSpots.length || 15)) * 100)}%"></div></div>
-          <div class="row-meta"><span>${medDone >= 15 ? 'Complet !' : 'Il en reste ' + Math.max(0, (medSpots.length || 15) - medDone)}</span><span>Requis : 15 pour le 100 %</span></div>
+          <div class="bar"><div class="bar-fill ${medDone >= 15 ? 'done' : ''}" style="width:${Math.min(100, (medDone / 15) * 100)}%"></div></div>
+          <div class="row-meta"><span>${medDone >= 15 ? '✅ Complet pour le 100 % et le trophée !' : 'Il en reste ' + Math.max(0, 15 - medDone) + ' pour le 100 %'}</span><span>${medSpots.length || 18} spots existent sur la carte (3 de marge)</span></div>
         </div>
 
         <div class="sec-title">
@@ -1818,18 +1834,28 @@
 
         <div class="sec-title"><span>🕹️ Jeux d’arcade, Courses, Stands de tir, Drones, Billard & Mini-golf</span></div>
         ${act2.map(line => {
+          const isItemDone = (it) => {
+            if (line.key === 'drones') return Boolean(it.completed);
+            if (line.key === 'videogames') return Boolean(it.completed);
+            if (line.key === 'pool') return Boolean(it.won || it.flag || (it.gamesWon || 0) > 0);
+            if (line.key === 'shootingranges') return Boolean(it.gold || it.medalName === 'gold');
+            return Boolean(it.completed || it.won || it.gold || it.done);
+          };
           const items = (line.items || []).filter(it => {
-            const isDone = Boolean(it.completed || it.won || it.gold || it.done || (line.key === 'videogames' && it.started));
-            if (STATE.filter === 'todo' && isDone) return false;
-            if (STATE.filter === 'done' && !isDone) return false;
-            if (q && !(it.label || it.id || '').toLowerCase().includes(q)) return false;
+            const done = isItemDone(it);
+            if (STATE.filter === 'todo' && done) return false;
+            if (STATE.filter === 'done' && !done) return false;
+            if (q && !(it.label || it.venueLabel || it.id || '').toLowerCase().includes(q)) return false;
             return true;
           });
           const p = Math.min(100, ((line.done || 0) / Math.max(1, line.of || line.itemsTotal || 1)) * 100);
           return `
-            <details class="acc" ${line.key === 'videogames' || line.key === 'minigolf' || line.key === 'pool' ? 'open' : ''}>
+            <details class="acc" ${['videogames', 'minigolf', 'pool', 'drones'].includes(line.key) ? 'open' : ''}>
               <summary>
-                <span>${esc(line.labelFr)}</span>
+                <div>
+                  <span>${esc(line.labelFr)}</span>
+                  ${line.summaryText ? `<div class="row-orig">${esc(line.summaryText)}</div>` : ''}
+                </div>
                 <div style="display:flex;align-items:center;gap:10px;">
                   <div class="bar" style="width:90px;"><div class="bar-fill ${p>=100?'done':''}" style="width:${p}%"></div></div>
                   <span class="badge ${p>=100?'b-done':'b-prog'}">${line.done} / ${line.of || line.itemsTotal}</span>
@@ -1840,16 +1866,67 @@
                 ${items.length ? `
                   <div class="item-list">
                     ${items.map(it => {
-                      const isDone = Boolean(it.completed || it.won || it.gold || it.done || (line.key === 'videogames' && it.started));
+                      if (line.key === 'drones') {
+                        const rc = it.routesCompleted || 0;
+                        const rt = it.routesTotal || 3;
+                        const full = rc >= rt;
+                        const badgeHtml = full
+                          ? `<span class="badge b-done">✅ Complet (${rc}/${rt})</span>`
+                          : (it.topFunWon
+                              ? `<span class="badge b-prog" style="background:rgba(34,197,94,0.16);color:#86efac;border-color:rgba(34,197,94,0.4);">🏆 Top Fun OK • ${rc}/${rt} tracés</span>`
+                              : `<span class="badge b-todo">❌ 0/${rt}</span>`);
+                        return `
+                          <div class="item-pill ${full || it.topFunWon ? 'done' : ''}">
+                            <div>
+                              <div><b>${esc(it.label || it.id)}</b></div>
+                              <div class="item-desc">Top Fun : ${it.topFunWon ? 'Gagné ✅' : 'À gagner'} • 100 % : ${rc}/${rt} tracés</div>
+                            </div>
+                            ${badgeHtml}
+                          </div>
+                        `;
+                      }
+                      if (line.key === 'videogames') {
+                        const badgeHtml = it.completed
+                          ? '<span class="badge b-done">✅ Terminé (Stick Fiddler 🏆)</span>'
+                          : (it.started
+                              ? '<span class="badge b-prog">🕹️ Lancé (100 % OK • Pas fini)</span>'
+                              : '<span class="badge b-todo">❌ Jamais lancé</span>');
+                        return `
+                          <div class="item-pill ${it.completed ? 'done' : ''}">
+                            <div><b>${esc(it.label || it.id)}</b></div>
+                            ${badgeHtml}
+                          </div>
+                        `;
+                      }
+                      if (line.key === 'shootingranges') {
+                        const m = it.medalName || 'none';
+                        const badgeHtml = m === 'gold'
+                          ? '<span class="badge b-done">🥇 Or</span>'
+                          : (m === 'silver'
+                              ? '<span class="badge b-silver">🥈 Argent</span>'
+                              : (m === 'bronze'
+                                  ? '<span class="badge b-bronze">🥉 Bronze</span>'
+                                  : '<span class="badge b-todo">❌ À faire</span>'));
+                        return `
+                          <div class="item-pill ${m === 'gold' ? 'done' : ''}">
+                            <div>
+                              <div><b>${esc(it.label || it.id)}</b></div>
+                              <div class="item-desc">${esc(it.venueLabel || '')}${it.bestScore ? ' • Meilleur score : ' + fmtNum(it.bestScore) : ''}</div>
+                            </div>
+                            ${badgeHtml}
+                          </div>
+                        `;
+                      }
+                      const done = isItemDone(it);
                       return `
-                        <div class="item-pill ${isDone ? 'done' : ''}">
+                        <div class="item-pill ${done ? 'done' : ''}">
                           <div><b>${esc(it.label || it.name || it.id)}</b></div>
-                          <span class="badge ${isDone ? 'b-done' : 'b-todo'}">${isDone ? '✅ Fait' : '❌ À faire'}</span>
+                          <span class="badge ${done ? 'b-done' : 'b-todo'}">${done ? '✅ Fait' : '❌ À faire'}</span>
                         </div>
                       `;
                     }).join('')}
                   </div>
-                ` : '<div class="item-desc" style="margin-top:10px;">Aucun élément détaillé à afficher pour ce filtre.</div>'}
+                ` : (line.summaryText ? `<div class="tip-box" style="margin-top:10px;">📊 ${esc(line.summaryText)}</div>` : '<div class="item-desc" style="margin-top:10px;">Aucun élément détaillé à afficher pour ce filtre.</div>')}
               </div>
             </details>
           `;
@@ -1870,30 +1947,45 @@
         return true;
       }) : [];
 
+      const cleanCol = r.collectiblesClean || null;
+      const req100List = cleanCol?.required100 || [];
+      const bonusList = cleanCol?.bonus || [];
+      const renderColCard = (c) => {
+        const target = c.target || 1;
+        const current = c.current || 0;
+        const p = Math.min(100, (current / Math.max(1, target)) * 100);
+        const done = current >= target;
+        return `
+          <div class="row-card ${done ? 'is-done' : ''}">
+            <div class="row-top">
+              <div class="row-title">${esc(c.labelFr)}</div>
+              <span class="badge ${done ? 'b-done' : (current > 0 ? 'b-prog' : 'b-todo')}">${fmtNum(current)} / ${fmtNum(target)}</span>
+            </div>
+            <div class="bar"><div class="bar-fill ${done ? 'done' : ''}" style="width:${p}%"></div></div>
+            <div class="row-meta">
+              <span>${esc(c.detail || '')}</span>
+              <span>${done ? '✅ Complet' : 'Reste ' + fmtNum(Math.max(0, target - current))}</span>
+            </div>
+            ${c.mapCat ? `<div><button class="map-link-btn" data-openmap="${esc(c.mapCat)}">📍 Voir sur la carte</button></div>` : ''}
+          </div>
+        `;
+      };
+
       return `
-        <div class="sec-title"><span>🃏 Collectibles du monde</span></div>
+        <div class="sec-title"><span>⭐ Collectibles requis pour le 100 % (${req100List.filter(c => (c.current||0) >= (c.target||1)).length} / ${req100List.length} complets)</span></div>
         <div class="grid-3">
-          ${cols.filter(c => !['scantargets','unidentified'].includes(c.key)).map(c => {
+          ${req100List.length ? req100List.map(renderColCard).join('') : cols.filter(c => !['scantargets','unidentified'].includes(c.key)).map(c => {
             const target = c.checklistOf || c.entries || 1;
             const current = c.checklistValue != null ? c.checklistValue : c.found;
-            const p = Math.min(100, (current / Math.max(1, target)) * 100);
-            const done = current >= target;
-            return `
-              <div class="row-card ${done ? 'is-done' : ''}">
-                <div class="row-top">
-                  <div class="row-title">${esc(c.labelFr)}</div>
-                  <span class="badge ${done ? 'b-done' : 'b-prog'}">${fmtNum(current)} / ${fmtNum(target)}</span>
-                </div>
-                <div class="bar"><div class="bar-fill ${done ? 'done' : ''}" style="width:${p}%"></div></div>
-                <div class="row-meta">
-                  <span>Trouvés (détail) : ${fmtNum(c.found)} / ${fmtNum(c.entries)}</span>
-                  <span>${done ? '✅ Complet' : 'Reste ' + fmtNum(Math.max(0, target - current))}</span>
-                </div>
-                ${c.mapCat ? `<div><button class="map-link-btn" data-openmap="${esc(c.mapCat)}">📍 Voir sur la carte</button></div>` : ''}
-              </div>
-            `;
+            return renderColCard({ labelFr: c.labelFr, current, target, detail: `${fmtNum(c.found)} / ${fmtNum(c.entries)}`, mapCat: c.mapCat });
           }).join('')}
         </div>
+        ${bonusList.length ? `
+          <div class="sec-title" style="margin-top:20px;"><span>🎁 Sous-catégories & Collectibles bonus</span></div>
+          <div class="grid-4" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
+            ${bonusList.map(renderColCard).join('')}
+          </div>
+        ` : ''}
 
         ${(() => {
           const sets = r.cardSets || [];
@@ -1915,7 +2007,29 @@
               <span>🃏 Toutes les Cartes à collectionner (${foundCards} / ${totalCards} • ${sets.length} sets)</span>
               <button class="btn btn-primary" data-openmap="cards" style="padding:6px 12px;font-size:12px;">🗺️ Voir les 482 cartes sur la carte</button>
             </div>
-            <div class="sub-tabs" style="margin-bottom:10px;">
+            ${quickNext.length ? `
+          <div class="card" style="margin-bottom:14px;border-color:rgba(56,232,255,0.4);background:linear-gradient(135deg,rgba(56,232,255,0.10),var(--card) 65%);">
+            <div style="font-size:15px;font-weight:900;margin-bottom:8px;">⚡ Tes prochains trophées les plus rapides à débloquer maintenant</div>
+            <div class="grid-3">
+              ${quickNext.slice(0, 6).map(qn => `
+                <div class="row-card" style="padding:10px 12px;border-left:3px solid var(--cyan);">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+                    <span class="badge b-info" style="font-size:11px;">${esc(qn.speedTag)}</span>
+                    ${qn.detail ? `<span style="font-size:11.5px;font-weight:800;color:var(--cyan);">${fmtNum(qn.detail.value)} / ${fmtNum(qn.detail.of)}</span>` : ''}
+                  </div>
+                  <div style="font-weight:800;font-size:13.5px;">${esc(qn.name)}</div>
+                  <div style="font-size:12px;color:var(--muted);margin:4px 0 6px;">${esc(qn.reason)}</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    ${qn.mapCat ? `<button class="map-link-btn" style="margin:0;padding:4px 9px;font-size:11px;" data-openmap="${esc(qn.mapCat)}">📍 Carte</button>` : ''}
+                    ${qn.tabLink && qn.tabLink !== 'map' ? `<button class="btn" style="padding:4px 9px;font-size:11px;" data-jump="${esc(qn.tabLink)}">🔗 Onglet</button>` : ''}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="sub-tabs" style="margin-bottom:10px;">
               <button class="pill ${STATE.cardSetFilter === 'all' ? 'active' : ''}" data-cardset="all">🌟 Tous les sets (${foundCards}/${totalCards})</button>
               ${sets.map(s => {
                 const cls = window.LeonidaProTips?.classifyCardSet?.(s.team, s.name);
@@ -2006,9 +2120,20 @@
         return true;
       });
 
-      // Sort: Obtained first if 'all', then In Progress, then 0% save, then Unknown
+      // Smart sorting: when viewing remaining/in-progress, put closest-to-completion first!
+      const progRatio = (t) => (t.detail && t.detail.of) ? Math.min(1, (t.detail.value || 0) / Math.max(1, t.detail.of)) : 0;
       const rankSt = (t) => isObtained(t) ? 0 : (isInProgress(t) ? 1 : (isNotObtainedSave(t) ? 2 : 3));
-      const sortedFiltered = [...filtered].sort((a, b) => rankSt(a) - rankSt(b));
+      const sortedFiltered = [...filtered].sort((a, b) => {
+        if (STATE.trophyStatus === 'todo' || STATE.trophyStatus === 'partial') {
+          const ra = isInProgress(a) ? 0 : 1;
+          const rb = isInProgress(b) ? 0 : 1;
+          if (ra !== rb) return ra - rb;
+          return progRatio(b) - progRatio(a);
+        }
+        const d = rankSt(a) - rankSt(b);
+        return d !== 0 ? d : (progRatio(b) - progRatio(a));
+      });
+      const quickNext = (r.trophies?.quickNext || []).filter(qItem => !MANUAL_TROPHIES.has(qItem.id));
 
       return `
         <div class="card" style="margin-bottom:14px;background:linear-gradient(140deg,rgba(167,139,250,0.16),var(--card) 58%);border-color:rgba(167,139,250,0.36);">
@@ -2034,6 +2159,28 @@
             </div>
           ` : ''}
         </div>
+
+        ${quickNext.length ? `
+          <div class="card" style="margin-bottom:14px;border-color:rgba(56,232,255,0.4);background:linear-gradient(135deg,rgba(56,232,255,0.10),var(--card) 65%);">
+            <div style="font-size:15px;font-weight:900;margin-bottom:8px;">⚡ Tes prochains trophées les plus rapides à débloquer maintenant</div>
+            <div class="grid-3">
+              ${quickNext.slice(0, 6).map(qn => `
+                <div class="row-card" style="padding:10px 12px;border-left:3px solid var(--cyan);">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+                    <span class="badge b-info" style="font-size:11px;">${esc(qn.speedTag)}</span>
+                    ${qn.detail ? `<span style="font-size:11.5px;font-weight:800;color:var(--cyan);">${fmtNum(qn.detail.value)} / ${fmtNum(qn.detail.of)}</span>` : ''}
+                  </div>
+                  <div style="font-weight:800;font-size:13.5px;">${esc(qn.name)}</div>
+                  <div style="font-size:12px;color:var(--muted);margin:4px 0 6px;">${esc(qn.reason)}</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    ${qn.mapCat ? `<button class="map-link-btn" style="margin:0;padding:4px 9px;font-size:11px;" data-openmap="${esc(qn.mapCat)}">📍 Carte</button>` : ''}
+                    ${qn.tabLink && qn.tabLink !== 'map' ? `<button class="btn" style="padding:4px 9px;font-size:11px;" data-jump="${esc(qn.tabLink)}">🔗 Onglet</button>` : ''}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
 
         <div class="sub-tabs" style="margin-bottom:10px;">
           <button class="pill ${STATE.trophyStatus==='all'?'active':''}" data-trst="all">🌟 Tous (${trs.length})</button>
@@ -2096,6 +2243,7 @@
                     </div>
                   </div>
                   ${barHtml}
+                  ${t.missingHint ? `<div style="margin-top:6px;padding:6px 10px;border-radius:8px;background:rgba(56,232,255,0.10);border:1px solid rgba(56,232,255,0.3);font-size:12px;color:#bae6fd;"><b>🎯 Ce qu’il manque :</b> ${esc(t.missingHint)}</div>` : ''}
                   ${t.tipFr ? `<div class="tip-box"><b>💡 Astuce Platine :</b> ${esc(t.tipFr)}</div>` : ''}
                   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
                     ${!autoDone ? `<button class="btn ${manualOn ? '' : 'btn-primary'}" style="padding:5px 11px;font-size:11.5px;" data-tr-toggle="${esc(t.id)}">${manualOn ? '↩️ Marquer non obtenu' : '✅ Je l’ai déjà sur PS5'}</button>` : ''}
