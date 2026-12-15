@@ -946,10 +946,10 @@ window.LeonidaMap = (() => {
     return `🏠 Niveau sol (${Math.round(n)} m)`;
   }
 
-  function drawTacticalMiniMap(canvas, p) {
+  function drawTacticalMiniMap(canvas, p, one = 0.58, tagLabel = '🛰️ Bâtiment (50m)') {
     if (!canvas || !p || !M.game) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = 342, h = 114;
+    const w = 168, h = 114;
     const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
     canvas.width = cw;
     canvas.height = ch;
@@ -957,7 +957,6 @@ window.LeonidaMap = (() => {
 
     const PAL = M.theme === 'light' ? PAL_LIGHT : PAL_DARK;
     const G = M.game;
-    const one = 0.72; // Ultra-zoomed ~245m x 82m street & building close-up!
     const x0 = p.x - (w / 2) * one;
     const y1 = p.y + (h / 2) * one;
     const mppCanvas = one / dpr;
@@ -981,7 +980,7 @@ window.LeonidaMap = (() => {
           if (hits(c.box, q, 2)) {
             const path = areaPath(c);
             ctx.fill(path, 'evenodd');
-            ctx.stroke(path);
+            if (one < 3.5) ctx.stroke(path);
           }
         }
         continue;
@@ -1013,40 +1012,39 @@ window.LeonidaMap = (() => {
     ctx.setLineDash([]);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Subtle radar rings (35m & 75m)
+    // Subtle radar ring
     ctx.save();
-    ctx.strokeStyle = 'rgba(56, 232, 255, 0.28)';
+    ctx.strokeStyle = 'rgba(56, 232, 255, 0.30)';
     ctx.lineWidth = 1;
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath(); ctx.arc(w / 2, h / 2, 35 / one, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.arc(w / 2, h / 2, 75 / one, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.arc(w / 2, h / 2, 28, 0, Math.PI * 2); ctx.stroke();
     ctx.restore();
 
-    // Target glowing pin + crosshair
+    // Crosshair lines + glowing pin
     ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(w / 2 - 14, h / 2); ctx.lineTo(w / 2 + 14, h / 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(w / 2, h / 2 - 14); ctx.lineTo(w / 2, h / 2 + 14); ctx.stroke();
+
     ctx.beginPath();
-    ctx.arc(w / 2, h / 2, 12, 0, Math.PI * 2);
+    ctx.arc(w / 2, h / 2, 10, 0, Math.PI * 2);
     ctx.fillStyle = (p.color || '#38e8ff') + '38';
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(w / 2, h / 2, 5.8, 0, Math.PI * 2);
+    ctx.arc(w / 2, h / 2, 5.2, 0, Math.PI * 2);
     ctx.fillStyle = p.color || '#ff5f87';
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.strokeStyle = '#ffffff';
     ctx.stroke();
 
-    // Scale + North indicator
-    ctx.fillStyle = 'rgba(9, 11, 18, 0.80)';
-    ctx.fillRect(6, 6, 124, 18);
+    // Label badge
+    ctx.fillStyle = 'rgba(9, 11, 18, 0.82)';
+    ctx.fillRect(4, 4, 112, 16);
     ctx.fillStyle = '#38e8ff';
-    ctx.font = '700 10px Segoe UI, sans-serif';
-    ctx.fillText('🛰️ Gros plan bâtiment', 11, 18);
-
-    ctx.fillStyle = 'rgba(9, 11, 18, 0.80)';
-    ctx.fillRect(w - 26, 6, 20, 18);
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillText('N', w - 20, 18);
+    ctx.font = '700 9.5px Segoe UI, sans-serif';
+    ctx.fillText(tagLabel, 8, 15);
     ctx.restore();
   }
 
@@ -1117,31 +1115,31 @@ window.LeonidaMap = (() => {
     if (!hostEl || !p) return;
     const seq = ++_mediaReqSeq;
     const catEn = M.catsById[p.catId]?.name || p.catName || '';
-    const cacheKey = `${p.title}|${catEn}|${areaName}`.toLowerCase();
+    const cacheKey = `${p.title}|${catEn}|${areaName}|${Math.round(p.x)}|${Math.round(p.y)}`.toLowerCase();
 
     const renderMedia = (data) => {
       if (seq !== _mediaReqSeq || !document.body.contains(hostEl)) return;
+      const elevEl = document.getElementById('map-pop-elev');
+      if (elevEl && data.elevation?.label) {
+        elevEl.textContent = data.elevation.label;
+      }
       const imgs = data.images || [];
       const vids = data.videos || [];
       if (!imgs.length && !vids.length) {
         hostEl.innerHTML = `
           <div style="font-size:11.5px;color:var(--muted);display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-            <span>Aucune image directe trouvée hors-ligne.</span>
-            <div style="display:flex;gap:5px;">
-              <button class="btn" id="pm-more-img" style="padding:3px 7px;font-size:11px;">🔍 Google Images</button>
-              <button class="btn" id="pm-more-vid" style="padding:3px 7px;font-size:11px;">▶️ YouTube</button>
-            </div>
+            <span>🎯 Position exacte au mètre près ci-dessus</span>
+            <button class="btn" id="pm-more-vid" style="padding:3px 8px;font-size:11px;">▶️ Guide vidéo secteur</button>
           </div>
         `;
       } else {
         hostEl.innerHTML = `
           ${imgs.length ? `
             <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span style="font-size:11.5px;font-weight:700;color:var(--cyan);">📸 Photos de l’emplacement (cliquer pour agrandir)</span>
-              <button class="btn" id="pm-more-img" style="padding:2px 6px;font-size:10.5px;">+ Photos</button>
+              <span style="font-size:11.5px;font-weight:700;color:var(--cyan);">📸 Photo vérifiée de cet emplacement</span>
             </div>
-            <div class="loc-media-grid">
-              ${imgs.slice(0, 6).map((im, i) => `
+            <div class="loc-media-grid" style="grid-template-columns:repeat(${Math.min(imgs.length, 3)}, 1fr);">
+              ${imgs.slice(0, 3).map((im, i) => `
                 <div class="loc-photo-thumb" data-lb-idx="${i}" title="${esc(im.title || '')}">
                   <img src="${esc(im.thumb)}" loading="lazy" alt="" onerror="this.parentElement.style.display='none'" />
                 </div>
@@ -1149,9 +1147,8 @@ window.LeonidaMap = (() => {
             </div>
           ` : ''}
           ${vids.length ? `
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
-              <span style="font-size:11.5px;font-weight:700;color:var(--pink);">▶️ Guides vidéo exacts</span>
-              <button class="btn" id="pm-more-vid" style="padding:2px 6px;font-size:10.5px;">+ Vidéos</button>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:${imgs.length ? 8 : 0}px;">
+              <span style="font-size:11.5px;font-weight:700;color:var(--pink);">▶️ Guide vidéo exact de cet emplacement</span>
             </div>
             <div class="loc-vid-list">
               ${vids.slice(0, 2).map((v, vi) => `
@@ -1170,8 +1167,6 @@ window.LeonidaMap = (() => {
       hostEl.querySelectorAll('[data-vid-idx]').forEach(el => {
         el.onclick = () => openVideoGuideModal(vids[Number(el.dataset.vidIdx)]);
       });
-      const bImg = hostEl.querySelector('#pm-more-img');
-      if (bImg && data.googleImagesUrl) bImg.onclick = () => fetch('/api/system/open-url', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: data.googleImagesUrl }) });
       const bVid = hostEl.querySelector('#pm-more-vid');
       if (bVid && data.youtubeSearchUrl) bVid.onclick = () => fetch('/api/system/open-url', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: data.youtubeSearchUrl }) });
     };
@@ -1181,15 +1176,18 @@ window.LeonidaMap = (() => {
       return;
     }
 
-    hostEl.innerHTML = '<div style="font-size:11.5px;color:var(--muted);padding:4px 0;">📸 Recherche des photos & guides vidéo de cet emplacement…</div>';
+    hostEl.innerHTML = '<div style="font-size:11.5px;color:var(--muted);padding:3px 0;">🔍 Vérification de la hauteur & d’une capture exacte…</div>';
     try {
-      const qs = new URLSearchParams({ q: p.title || '', cat: catEn, area: areaName || '' });
+      const qs = new URLSearchParams({
+        q: p.title || '', cat: catEn, area: areaName || '',
+        x: String(p.x ?? ''), y: String(p.y ?? ''), z: String(p.z ?? ''),
+      });
       const r = await fetch('/api/location-media?' + qs.toString());
       const data = await r.json();
       _mediaMemCache.set(cacheKey, data);
       renderMedia(data);
     } catch (_) {
-      if (seq === _mediaReqSeq) hostEl.innerHTML = '<div style="font-size:11.5px;color:var(--muted);">Mode hors-ligne : vue satellite gros plan disponible ci-dessus.</div>';
+      if (seq === _mediaReqSeq) hostEl.innerHTML = '<div style="font-size:11.5px;color:var(--muted);">Double vue tactique exacte ci-dessus.</div>';
     }
   }
 
@@ -1236,14 +1234,17 @@ window.LeonidaMap = (() => {
           ${areaName ? `<span class="badge b-info" style="margin-left:4px;">📍 ${esc(areaName)}</span>` : ''}
           <div style="font-weight:800;font-size:15px;margin-top:5px;">${esc(p.title)}</div>
           <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">
-            ${altTxt ? `<b>${esc(altTxt)}</b> • ` : ''}X ${Math.round(p.x)}, Y ${Math.round(p.y)}
+            <b id="map-pop-elev">${esc(altTxt || 'Niveau sol')}</b> • X ${Math.round(p.x)}, Y ${Math.round(p.y)}
           </div>
           ${distTxt ? `<div style="font-size:11.5px;color:var(--cyan);margin-top:2px;">🧭 ${esc(distTxt)}</div>` : ''}
         </div>
         <button class="btn" id="map-pop-close" style="padding:4px 9px;">✕</button>
       </div>
 
-      <canvas id="map-pop-mini" style="width:100%;height:112px;border-radius:9px;border:1px solid var(--border-strong);margin-top:8px;display:block;cursor:pointer;" title="Cliquer pour zoomer sur cet emplacement"></canvas>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px;">
+        <canvas id="map-pop-mini-1" style="width:100%;height:114px;border-radius:9px;border:1px solid var(--border-strong);display:block;cursor:pointer;" title="Cliquer pour zoomer sur le bâtiment"></canvas>
+        <canvas id="map-pop-mini-2" style="width:100%;height:114px;border-radius:9px;border:1px solid var(--border-strong);display:block;cursor:pointer;" title="Cliquer pour voir le quartier"></canvas>
+      </div>
 
       <div id="map-pop-media" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
         ${autoPhotos ? '' : '<button class="btn" id="map-pop-load-media" style="width:100%;font-size:12px;">📸 Charger les photos & guides vidéo (Internet)</button>'}
@@ -1260,9 +1261,12 @@ window.LeonidaMap = (() => {
       </div>
     `;
 
-    const miniC = document.getElementById('map-pop-mini');
-    drawTacticalMiniMap(miniC, p);
-    if (miniC) miniC.onclick = () => centerOn(p.x, p.y, 0.8);
+    const mini1 = document.getElementById('map-pop-mini-1');
+    const mini2 = document.getElementById('map-pop-mini-2');
+    drawTacticalMiniMap(mini1, p, 0.56, '🛰️ Bâtiment (50m)');
+    drawTacticalMiniMap(mini2, p, 2.55, '🗺️ Quartier (250m)');
+    if (mini1) mini1.onclick = () => centerOn(p.x, p.y, 0.65);
+    if (mini2) mini2.onclick = () => centerOn(p.x, p.y, 2.5);
 
     const mediaHost = document.getElementById('map-pop-media');
     if (autoPhotos) {

@@ -351,82 +351,126 @@ MEDIA_CACHE = {}
 _MEDIA_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 
 
-def _fetch_location_media(query: str, cat: str = '', area: str = ''):
-    """Fetch public GTA VI location screenshots & YouTube guide thumbnails (cached 30 min)."""
+def _elevation_hint(x, y, z):
+    """Use official ground.bin.gz elevation grid to tell exact floor / rooftop / underwater / bridge level."""
+    try:
+        xf, yf, zf = float(x), float(y), float(z)
+    except Exception:
+        return None
+    try:
+        g = teleport.ground(xf, yf, 'street')
+        street = g.get('street')
+        high = g.get('high')
+        deck = bool(g.get('deck'))
+        conf = g.get('confidence')
+        if street is None:
+            return {'label': f'🌊 Sur/sous l’eau (Z {round(zf)} m)', 'relM': None}
+        diff = zf - float(street)
+        if zf < -1.5:
+            return {'label': f'🌊 Sous l’eau ({round(zf)} m)', 'relM': round(diff, 1)}
+        if deck and high is not None and abs(zf - float(high)) < 4.0 and diff > 3.0:
+            return {'label': f'🌉 Sur un pont / viaduc (+{round(diff)} m)', 'relM': round(diff, 1)}
+        if diff >= 3.5:
+            floor = max(1, int(round(diff / 3.8)))
+            return {'label': f'🏢 En hauteur / ~{floor}e étage ou toit (+{round(diff)} m au-dessus du sol)', 'relM': round(diff, 1)}
+        if diff <= -2.5:
+            return {'label': f'🕳️ En contrebas / sous-sol / sous pont ({round(diff)} m sous la rue)', 'relM': round(diff, 1)}
+        if conf == 'shore':
+            return {'label': f'🏖️ Plage / bord de l’eau (au sol, Z {round(zf)} m)', 'relM': round(diff, 1)}
+        return {'label': f'🏠 Au niveau du sol / rue (Z {round(zf)} m)', 'relM': round(diff, 1)}
+    except Exception as e:
+        if 'teleport_water' in str(e):
+            return {'label': f'🌊 Dans l’eau / sous-marin (Z {round(zf)} m)', 'relM': None}
+        if zf < -1.5:
+            return {'label': f'🌊 Sous l’eau (Z {round(zf)} m)', 'relM': None}
+        if zf > 22:
+            return {'label': f'🏢 En hauteur / toit (Z {round(zf)} m)', 'relM': None}
+        return {'label': f'🏠 Niveau sol (Z {round(zf)} m)', 'relM': None}
+
+
+def _fetch_location_media(query: str, cat: str = '', area: str = '', x=None, y=None, z=None):
+    """Return ONLY strictly verified exact-location photos/videos (ZERO random/generic images!) + real ground elevation."""
     raw_q = ' '.join(str(query or '').split()).strip()
     cat_s = ' '.join(str(cat or '').split()).strip()
     area_s = ' '.join(str(area or '').split()).strip()
-    if not raw_q and not cat_s:
-        return {'ok': False, 'images': [], 'videos': [], 'query': ''}
 
-    # Clean generic "#12" suffixes so searches match real guides cleanly
+    elev = _elevation_hint(x, y, z) if (x is not None and y is not None and z is not None) else None
+
+    # Detect whether this pin has a REAL unique name (e.g. "Angel Cienfuegos - Pink", "Ajax Gym")
+    # vs a generic numbered pin (e.g. "Cocaine Flamingo #42", "Stunt Jump #18", "Doublon #73").
     clean_q = re.sub(r'\s*#\d+\b', '', raw_q).strip()
-    parts = ['GTA 6']
-    if clean_q and clean_q.lower() not in ('point', 'location'):
-        parts.append(clean_q)
-    if cat_s and cat_s.lower() not in clean_q.lower():
-        parts.append(cat_s)
-    if area_s and area_s.lower() not in clean_q.lower() and len(clean_q) < 28:
-        parts.append(area_s)
-    parts.append('location')
-    search_q = ' '.join(parts)
+    clean_q_no_variant = re.sub(r'\s*[-–(]\s*(standard|pink|blue|red|gold|silver|green|orange|purple|teal|black|white|dark|light|deep|bright|dusty|navy)[^)]*\)?\s*$', '', clean_q, flags=re.IGNORECASE).strip()
 
-    cache_key = search_q.lower()
+    generic_words = {
+        'cocaine', 'flamingo', 'flamingos', 'flamant', 'flamants', 'stunt', 'jump', 'jumps', 'saut', 'sauts',
+        'doublon', 'doublons', 'doubloon', 'doubloons', 'meteorite', 'meteorites', 'hoop', 'hoops', 'panier',
+        'bridge', 'bridges', 'pont', 'ponts', 'knife', 'flight', 'base', 'safe', 'safes', 'coffre', 'coffres',
+        'atm', 'atms', 'easter', 'egg', 'eggs', 'standout', 'standouts', 'card', 'cards', 'carte', 'cartes',
+        'collectible', 'collectibles', 'location', 'locations', 'point', 'underwater', 'meditation', 'magazine',
+        'magazines', 'book', 'books', 'waink', 'landmark', 'landmarks', 'playlist', 'playlists', 'kenton',
+        'wyman', 'watch', 'watches', 'gun', 'store', 'stores', 'bank', 'banks', 'shop', 'shops', 'gym', 'gyms',
+        'the', 'and', 'for', 'les', 'des', 'une', 'sur', 'sous', 'dans', 'with', 'gta', 'vice', 'city', 'leonida',
+    }
+    def _norm_ascii(s):
+        return re.sub(r'[^a-z0-9]+', ' ', unicodedata.normalize('NFKD', str(s or '')).encode('ascii', 'ignore').decode('ascii').lower()).strip()
+
+    distinct_tokens = [w for w in _norm_ascii(clean_q_no_variant).split() if len(w) >= 3 and w not in generic_words]
+    is_numbered_generic = bool(re.search(r'#\d+\b', raw_q)) or len(distinct_tokens) == 0
+
+    guide_query = ' '.join(p for p in ['GTA 6', clean_q or cat_s, area_s if area_s and area_s.lower() not in clean_q.lower() else '', 'location'] if p)
+    base_res = {
+        'ok': True,
+        'query': guide_query,
+        'exactOnly': True,
+        'hasSpecificName': not is_numbered_generic,
+        'elevation': elev,
+        'images': [],
+        'videos': [],
+        'youtubeSearchUrl': 'https://www.youtube.com/results?search_query=' + urllib.parse.quote(guide_query),
+        'googleImagesUrl': 'https://www.google.com/search?tbm=isch&q=' + urllib.parse.quote(guide_query),
+    }
+
+    # NEVER fetch random Bing/YouTube images for generic numbered pins ("Flamingo #42", "Stunt Jump #18")!
+    if is_numbered_generic:
+        return base_res
+
+    cache_key = ('strict|' + clean_q.lower() + '|' + cat_s.lower())
     now = time.time()
     cached = MEDIA_CACHE.get(cache_key)
     if cached and (now - cached['ts']) < 1800:
-        return cached['data']
+        res = dict(cached['data'])
+        res['elevation'] = elev
+        return res
+
+    # Strict search query focused on THIS exact named object/place
+    strict_q = f'GTA 6 "{clean_q_no_variant}" location' if len(distinct_tokens) >= 2 else f'GTA 6 {clean_q} {cat_s} location'
+
+    bad_url_bits = (
+        'logo', 'icon', 'avatar', 'favicon', 'phone.webp', 'leonida.webp', 'full-map',
+        'map-locations', 'all-480', 'all-125', 'all-100', 'gta-online', 'gta5', 'gtav',
+        'san-andreas', 'los-santos', 'cayo-perico', 'sportskeeda', 'wikimedia',
+    )
+
+    def _matches_exact_target(title: str, url_str: str) -> bool:
+        hay = _norm_ascii(f'{title} {url_str}')
+        u_low = str(url_str or '').lower()
+        if any(b in u_low for b in bad_url_bits):
+            return False
+        if any(bad in hay for bad in ('gta online', 'gta 5', 'gta v', 'san andreas', 'los santos', 'cayo perico')):
+            if not any(good in hay for good in ('gta 6', 'gta6', 'gta vi', 'leonida', 'vice city')):
+                return False
+        # Must match ALL distinctive words of the target name (up to 3 key words) so we NEVER show random images!
+        req_toks = distinct_tokens[:3]
+        return all(tok in hay for tok in req_toks)
 
     images_out = []
     videos_out = []
 
-    def _is_gta6_relevant(title: str, url_str: str) -> bool:
-        hay = (str(title or '') + ' ' + str(url_str or '')).lower()
-        if any(bad in hay for bad in ('gta online', 'gta 5', 'gta v', 'gtav', 'san andreas', 'los santos', 'cayo perico')):
-            if not any(good in hay for good in ('gta 6', 'gta6', 'gta vi', 'leonida', 'vice city')):
-                return False
-        return True
-
-    def _fetch_bing():
+    def _fetch_yt_exact():
         try:
-            url = 'https://www.bing.com/images/async?q=' + urllib.parse.quote(search_q) + '&first=1&count=16&mmasync=1'
+            url = 'https://www.youtube.com/results?search_query=' + urllib.parse.quote(strict_q)
             req = urllib.request.Request(url, headers={'User-Agent': _MEDIA_UA, 'Accept-Language': 'en-US,en;q=0.9'})
-            with urllib.request.urlopen(req, timeout=6.5) as r:
-                body = r.read().decode('utf-8', errors='replace')
-            seen = set()
-            for m in re.finditer(r'm="(\{[^"]+?\})"', body):
-                try:
-                    obj = json.loads(html_lib.unescape(m.group(1)))
-                    murl = str(obj.get('murl') or '')
-                    turl = str(obj.get('turl') or murl)
-                    title = str(obj.get('t') or '')
-                    purl = str(obj.get('purl') or '')
-                    if not turl.startswith('http') or 'ODF.' in turl:
-                        continue
-                    if not _is_gta6_relevant(title, murl + ' ' + purl):
-                        continue
-                    if murl in seen or turl in seen:
-                        continue
-                    seen.add(murl)
-                    seen.add(turl)
-                    images_out.append({
-                        'img': murl or turl,
-                        'thumb': turl,
-                        'title': title[:110],
-                        'source': purl,
-                    })
-                    if len(images_out) >= 6:
-                        break
-                except Exception:
-                    continue
-        except Exception:
-            pass
-
-    def _fetch_yt():
-        try:
-            url = 'https://www.youtube.com/results?search_query=' + urllib.parse.quote(search_q)
-            req = urllib.request.Request(url, headers={'User-Agent': _MEDIA_UA, 'Accept-Language': 'en-US,en;q=0.9'})
-            with urllib.request.urlopen(req, timeout=6.5) as r:
+            with urllib.request.urlopen(req, timeout=6.0) as r:
                 body = r.read().decode('utf-8', errors='replace')
             seen = set()
             for m in re.finditer(r'"videoId":"([a-zA-Z0-9_-]{11})".{0,1800}?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)+)"', body):
@@ -438,7 +482,7 @@ def _fetch_location_media(query: str, cat: str = '', area: str = ''):
                     title = json.loads('"' + raw_t + '"')
                 except Exception:
                     title = raw_t
-                if not _is_gta6_relevant(title, ''):
+                if not _matches_exact_target(title, ''):
                     continue
                 videos_out.append({
                     'id': vid,
@@ -446,24 +490,54 @@ def _fetch_location_media(query: str, cat: str = '', area: str = ''):
                     'thumb': f'https://i.ytimg.com/vi/{vid}/hqdefault.jpg',
                     'url': f'https://www.youtube.com/watch?v={vid}',
                 })
-                if len(videos_out) >= 4:
+                if len(videos_out) >= 2:
                     break
         except Exception:
             pass
 
-    t1 = threading.Thread(target=_fetch_bing, daemon=True)
-    t2 = threading.Thread(target=_fetch_yt, daemon=True)
-    t1.start(); t2.start()
-    t1.join(timeout=7.0); t2.join(timeout=7.0)
+    def _fetch_bing_exact():
+        try:
+            url = 'https://www.bing.com/images/async?q=' + urllib.parse.quote(strict_q) + '&first=1&count=16&mmasync=1'
+            req = urllib.request.Request(url, headers={'User-Agent': _MEDIA_UA, 'Accept-Language': 'en-US,en;q=0.9'})
+            with urllib.request.urlopen(req, timeout=6.0) as r:
+                body = r.read().decode('utf-8', errors='replace')
+            seen = set()
+            for m in re.finditer(r'm="(\{[^"]+?\})"', body):
+                try:
+                    obj = json.loads(html_lib.unescape(m.group(1)))
+                    murl = str(obj.get('murl') or '')
+                    turl = str(obj.get('turl') or murl)
+                    title = str(obj.get('t') or '')
+                    purl = str(obj.get('purl') or '')
+                    if not turl.startswith('http') or 'ODF.' in turl:
+                        continue
+                    # Only accept if the screenshot/guide title & URL STRICTLY match THIS exact object!
+                    if not _matches_exact_target(title, murl + ' ' + purl):
+                        continue
+                    if murl in seen or turl in seen:
+                        continue
+                    seen.add(murl); seen.add(turl)
+                    images_out.append({
+                        'img': murl or turl,
+                        'thumb': turl,
+                        'title': title[:110],
+                        'source': purl,
+                    })
+                    if len(images_out) >= 3:
+                        break
+                except Exception:
+                    continue
+        except Exception:
+            pass
 
-    res = {
-        'ok': True,
-        'query': search_q,
-        'images': images_out,
-        'videos': videos_out,
-        'googleImagesUrl': 'https://www.google.com/search?tbm=isch&q=' + urllib.parse.quote(search_q),
-        'youtubeSearchUrl': 'https://www.youtube.com/results?search_query=' + urllib.parse.quote(search_q),
-    }
+    t1 = threading.Thread(target=_fetch_yt_exact, daemon=True)
+    t2 = threading.Thread(target=_fetch_bing_exact, daemon=True)
+    t1.start(); t2.start()
+    t1.join(timeout=6.5); t2.join(timeout=6.5)
+
+    res = dict(base_res)
+    res['images'] = images_out
+    res['videos'] = videos_out
     if len(MEDIA_CACHE) > 200:
         MEDIA_CACHE.clear()
     MEDIA_CACHE[cache_key] = {'ts': now, 'data': res}
@@ -1770,7 +1844,10 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             q = (qs.get('q') or [''])[0]
             cat = (qs.get('cat') or [''])[0]
             area = (qs.get('area') or [''])[0]
-            self._send_json(200, _fetch_location_media(q, cat, area))
+            x = (qs.get('x') or [None])[0]
+            y = (qs.get('y') or [None])[0]
+            z = (qs.get('z') or [None])[0]
+            self._send_json(200, _fetch_location_media(q, cat, area, x=x, y=y, z=z))
             return
         if parsed.path == '/api/saves':
             saves = discover_saves()
