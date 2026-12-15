@@ -977,8 +977,11 @@ def build_report(save_path: Path, meta: dict):
             'profileTier': ch.get('profileTier'),
         })
 
-    # Trophies (enriched with French Platinum guides + automatic save detection across ALL verifiable save fields)
+    # Trophies (enriched with French Platinum guides + 100% exact PS5 profile_awards mirror + real save counters)
     tr_raw = parts.get('trophies') or {}
+    tr_awards = tr_raw.get('awards')
+    aw_list = (tr_awards.get('awards') or []) if isinstance(tr_awards, dict) else []
+    has_full_awards = (len(aw_list) == 54)
     ck_by_key = {ln['key']: ln for ln in ck_lines}
     story_complete = bool((ck_by_key.get('story') or {}).get('done'))
     sm_story_raw = parts.get('storyMissions') or {}
@@ -999,6 +1002,21 @@ def build_report(save_path: Path, meta: dict):
         'snow_storm': ('operation savage glory', None),
     }
 
+    # Exact Top Fun venues count (14 Top Fun venues, win >= 1 drone race at EACH venue — NOT all 42 courses!)
+    drones_line = next((ln for ln in (act2_lines or []) if ln.get('key') == 'drones'), None)
+    drones_items = (drones_line.get('items') or []) if drones_line else []
+    topfun_total = len(drones_items) or 14
+    topfun_won = sum(
+        1 for it in drones_items
+        if (it.get('routesCompleted') or 0) > 0 or any((rt.get('state') or 0) >= 3 for rt in (it.get('routes') or []))
+    )
+
+    # Exact Stick Fiddler count (arcade games COMPLETED to the end, not just started!)
+    vg_line = next((ln for ln in (act2_lines or []) if ln.get('key') == 'videogames'), None)
+    vg_items = (vg_line.get('items') or []) if vg_line else []
+    vg_completed = sum(1 for it in vg_items if it.get('completed'))
+    vg_started = sum(1 for it in vg_items if it.get('started'))
+
     # Distinct gangs hit at least once + Kingpin Bowling check
     gangs_hit_set = {loc.get('gang') for loc in gang_locs if loc.get('gang') and (loc.get('cleared') or (loc.get('hits') or 0) > 0)}
     total_gangs_count = len({g.get('key') for g in (gangs_raw.get('gangs') or []) if g.get('key')}) or 9
@@ -1016,9 +1034,11 @@ def build_report(save_path: Path, meta: dict):
             muscle_vals.append((int(st_obj['value']), mx))
             muscle_max_tot += mx
 
-    # Garage properties & Scooter Bros tracked vehicles
+    # Garage properties (Little Boxes) & Scooter Bros tracked vehicles
     gar_raw = parts.get('garage') or {}
-    props_owned = int(((gar_raw.get('propertiesOwned') or {}).get('value')) or 0)
+    po_obj = gar_raw.get('propertiesOwned') or {}
+    props_owned = int(po_obj.get('value') or 0)
+    props_total = int(po_obj.get('rule') or 16) or 16
     tracked_vehs = sum(1 for v in (gar_raw.get('vehicles') or []) if v.get('tracked'))
 
     # Side-mission strands from tasks.sideMissions (Andy, Randy, Tyrone, Kenton)
@@ -1046,7 +1066,8 @@ def build_report(save_path: Path, meta: dict):
         act_types_played += 1
 
     trophies_out = []
-    for t in tr_raw.get('trophies') or []:
+    raw_trophies_list = tr_raw.get('trophies') or []
+    for idx, t in enumerate(raw_trophies_list):
         t2 = dict(t)
         tid = t2.get('id')
         tg = guides.TROPHY_GUIDES.get(tid)
@@ -1059,7 +1080,24 @@ def build_report(save_path: Path, meta: dict):
             t2['mapCat'] = None
             t2['tabLink'] = None
 
-        # Extra automatic detection from save data (100% verified save proofs!)
+        # 1. Fix inaccurate Save Garage counters for specific trophies
+        if tid == 'top_fun' and drones_items:
+            t2['state'] = 'done' if topfun_won >= topfun_total else ('partial' if topfun_won > 0 else 'none')
+            t2['detail'] = {'value': topfun_won, 'of': topfun_total, 'unit': 'count'}
+            if topfun_won >= topfun_total:
+                t2['autoSource'] = f'{topfun_won}/{topfun_total} lieux Top Fun'
+        elif tid == 'stick_fiddler' and vg_items:
+            t2['state'] = 'done' if vg_completed >= 1 else 'none'
+            t2['detail'] = {'value': vg_completed, 'of': 1, 'unit': 'count'}
+            if vg_completed >= 1:
+                t2['autoSource'] = f'{vg_completed} borne terminée'
+        elif tid == 'little_boxes' and props_total > 0:
+            t2['state'] = 'done' if props_owned >= props_total else ('partial' if props_owned > 0 else 'none')
+            t2['detail'] = {'value': props_owned, 'of': props_total, 'unit': 'count'}
+            if props_owned >= props_total:
+                t2['autoSource'] = f'{props_owned}/{props_total} garages'
+
+        # 2. Extra progress details for counter-based trophies
         if t2.get('state') is None:
             if tid in story_mission_map:
                 m_title, ch_n = story_mission_map[tid]
@@ -1114,13 +1152,29 @@ def build_report(save_path: Path, meta: dict):
                 if sp:
                     t2['state'] = 'done' if sp[0] >= sp[1] else ('partial' if sp[0] > 0 else 'none')
                     t2['detail'] = {'value': sp[0], 'of': sp[1], 'unit': 'count'}
+
+        # 3. Authoritative 1-to-1 PS5 Profile Trophy Mirror (awards[0..53] == TROPHIES[1..54])
+        if has_full_awards and idx >= 1 and (idx - 1) < len(aw_list):
+            aw_done_flag = bool(aw_list[idx - 1].get('done'))
+            t2['ps5Award'] = aw_done_flag
+            if aw_done_flag:
+                t2['state'] = 'done'
+                t2['autoSource'] = t2.get('autoSource') or 'Profil PS5'
+            else:
+                if t2.get('state') == 'done':
+                    # Prevent false positives when the console profile hasn't unlocked the trophy yet
+                    det = t2.get('detail') or {}
+                    t2['state'] = 'partial' if (det.get('value') or 0) > 0 and tid != 'stick_fiddler' else 'none'
+                elif t2.get('state') is None:
+                    t2['state'] = 'none'
+
         trophies_out.append(t2)
 
-    tr_awards = tr_raw.get('awards')
-    # Update Platinum trophy counter cleanly from profile awards or detected count
+    # Update Platinum trophy counter cleanly from profile awards
     aw_done = int((tr_awards or {}).get('done') or 0) if isinstance(tr_awards, dict) else 0
     for t2 in trophies_out:
         if t2.get('id') == 'vice_got_a_price':
+            t2['ps5Award'] = (aw_done >= 54)
             t2['state'] = 'done' if aw_done >= 54 else ('partial' if aw_done > 0 else 'none')
             t2['detail'] = {'value': aw_done, 'of': 54, 'unit': 'count'}
 
@@ -1128,6 +1182,7 @@ def build_report(save_path: Path, meta: dict):
     tr_summary['autoDone'] = sum(1 for t in trophies_out if t.get('state') == 'done')
     tr_summary['autoPartial'] = sum(1 for t in trophies_out if t.get('state') == 'partial')
     tr_summary['awards'] = tr_awards
+    tr_summary['exactPs5Sync'] = has_full_awards
 
     # Automatic PS5 save -> map pin status sync (operations, gyms, robberies)
     map_sync = {}

@@ -2016,21 +2016,21 @@
             <div>
               <div style="font-size:18px;font-weight:900;">🏆 QG Platine — Vice Got a Price!</div>
               <div style="font-size:12.5px;color:var(--muted);margin-top:3px;">
-                <b style="color:#86efac;">✅ ${totalObtained} obtenus identifiés</b> •
+                <b style="color:#86efac;">✅ ${totalObtained} obtenus (PS5)</b> •
                 <b style="color:var(--cyan);">🔄 ${totalPartial} en cours</b> •
-                <b style="color:#fda4af;">❌ ${totalMissingSave} à 0 %</b> •
-                <b style="color:#fde68a;">❓ ${totalUnknown} actions ponctuelles (PSN)</b>
+                <b style="color:#fda4af;">❌ ${totalMissingSave} pas encore obtenus</b>
+                ${totalUnknown > 0 ? ` • <b style="color:#fde68a;">❓ ${totalUnknown} à vérifier</b>` : ''}
               </div>
             </div>
             <div style="text-align:right;">
               <div style="font-size:26px;font-weight:900;color:#ddd6fe;">${displayCount} / ${trs.length} <span style="font-size:14px;color:var(--muted);">(${platPct} %)</span></div>
-              ${awardsDone != null ? `<div style="font-size:11.5px;color:var(--cyan);font-weight:700;">🎮 Profil PS5 réel : ${awardsDone} / 54 trophées déjà débloqués</div>` : ''}
+              ${sum.exactPs5Sync ? `<div style="font-size:11.5px;color:#86efac;font-weight:700;">🎮 Synchronisation 100 % exacte avec ton profil PS5 (${awardsDone} / 54)</div>` : (awardsDone != null ? `<div style="font-size:11.5px;color:var(--cyan);font-weight:700;">🎮 Profil PS5 réel : ${awardsDone} / 54 trophées déjà débloqués</div>` : '')}
             </div>
           </div>
           <div class="bar"><div class="bar-fill ${displayCount >= trs.length ? 'done' : ''}" style="width:${platPct}%"></div></div>
-          ${awardsDone != null && awardsDone > totalObtained ? `
+          ${totalUnknown > 0 && awardsDone != null && awardsDone > totalObtained ? `
             <div style="font-size:11.5px;color:var(--muted);margin-top:8px;padding:7px 10px;border-radius:8px;background:rgba(255,255,255,0.04);">
-              ℹ️ <b>Pourquoi ${totalUnknown} trophées sont marqués « ❓ À vérifier sur PS5 » ?</b> Sony ne stocke pas le nom des trophées « action ponctuelle » (ex. voler un jet, 5 kills en Focus) dans <code>memory.dat</code> — ta save sait que tu en as <b>${awardsDone} au total</b> (${totalObtained} identifiés automatiquement + <b>${awardsDone - totalObtained}</b> parmi ceux en jaune ci-dessous que tu peux cocher en 1 clic !).
+              ℹ️ <b>${totalUnknown} trophées à vérifier sur PS5 :</b> ta save indique <b>${awardsDone}</b> trophées au total.
             </div>
           ` : ''}
         </div>
@@ -2040,7 +2040,7 @@
           <button class="pill ${STATE.trophyStatus==='done'?'active':''}" data-trst="done">✅ Déjà obtenus (${totalObtained})</button>
           <button class="pill ${STATE.trophyStatus==='partial'?'active':''}" data-trst="partial">🔄 En cours (${totalPartial})</button>
           <button class="pill ${STATE.trophyStatus==='todo'?'active':''}" data-trst="todo">❌ Restants (${trs.length - totalObtained})</button>
-          <button class="pill ${STATE.trophyStatus==='unknown'?'active':''}" data-trst="unknown">❓ À vérifier PS5 (${totalUnknown})</button>
+          ${totalUnknown > 0 ? `<button class="pill ${STATE.trophyStatus==='unknown'?'active':''}" data-trst="unknown">❓ À vérifier PS5 (${totalUnknown})</button>` : ''}
         </div>
 
         <div class="sub-tabs">
@@ -2079,7 +2079,8 @@
                 barHtml = `<div class="bar" style="margin-top:6px;"><div class="bar-fill" style="width:${p}%"></div></div>`;
               } else if (t.state === 'none') {
                 borderCol = '#f43f5e';
-                statusBanner = '<div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;background:rgba(244,63,94,0.16);border:1px solid rgba(244,63,94,0.45);color:#fda4af;font-size:12px;font-weight:800;">❌ PAS ENCORE OBTENU (0 % dans ta save)</div>';
+                const hasCounter = Boolean(t.detail && t.detail.of != null);
+                statusBanner = `<div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;background:rgba(244,63,94,0.16);border:1px solid rgba(244,63,94,0.45);color:#fda4af;font-size:12px;font-weight:800;">❌ PAS ENCORE OBTENU${hasCounter ? ' (0 / ' + fmtNum(t.detail.of) + ')' : ' (Profil PS5)'}</div>`;
               }
               return `
                 <div class="row-card ${done ? 'is-done' : ''}" style="border-left:4px solid ${borderCol};">
