@@ -685,6 +685,8 @@ def discover_saves():
     dedup.sort(key=lambda x: (x['savedAtTs'] or 0.0, x['mtime']), reverse=True)
     for idx, item in enumerate(dedup):
         item['index'] = idx
+        item['isLatest'] = (idx == 0)
+        item['statusTag'] = 'NEW' if idx == 0 else 'ANCIEN'
     return dedup
 
 
@@ -1474,8 +1476,11 @@ def build_report(save_path: Path, meta: dict):
             'slot': meta.get('slot'),
             'subtitle': meta.get('subtitle'),
             'savedAt': meta.get('savedAt'),
+            'savedAtLocal': meta.get('savedAtLocal') or meta.get('mtimeIso'),
             'session': meta.get('session'),
             'mtimeIso': meta.get('mtimeIso'),
+            'isLatest': bool(meta.get('isLatest', meta.get('index', 0) == 0)),
+            'statusTag': meta.get('statusTag') or ('NEW' if meta.get('index', 0) == 0 else 'ANCIEN'),
             'overallStored': ck.get('overall', {}).get('stored', 0.0),
             'overallComputed': ck.get('overall', {}).get('computed', 0.0),
             'completeLines': ck.get('complete', 0),

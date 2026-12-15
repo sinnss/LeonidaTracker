@@ -1277,10 +1277,12 @@
       STATE.exploreNoSave = false;
       if (STATE.selectedIndex >= STATE.saves.length) STATE.selectedIndex = 0;
       sel.innerHTML = STATE.saves.map((s, i) => {
+        const isNew = (i === 0 || s.isLatest || s.statusTag === 'NEW');
+        const tagPrefix = isNew ? '🆕 NEW' : '🕰️ ANCIEN';
         const slotShort = s.isAutosave ? 'Auto' : String(s.slot || '').replace(/^sdimg_SAVEDATASARC0*/i, 'Slot ');
         const pct = s.overall != null ? ` (${String(s.overall).replace('.', ',')} %)` : '';
         const dt = s.savedAtLocal || s.mtimeIso || '';
-        return `<option value="${i}">${esc(s.subtitle || slotShort)}${pct} • ${esc(slotShort)} • ${esc(dt)}</option>`;
+        return `<option value="${i}">${tagPrefix} — ${esc(s.subtitle || slotShort)}${pct} • ${esc(slotShort)} • ${esc(dt)}</option>`;
       }).join('');
       sel.value = String(STATE.selectedIndex);
       await loadReport(STATE.selectedIndex);
@@ -1305,7 +1307,8 @@
       STATE.report = data;
       await loadHistory();
       const m = data.meta || {};
-      $('#top-sub').textContent = `${m.subtitle || m.slot} • Chapitre ${m.chapter ?? '?'} • Mis à jour ${data.generatedAt}`;
+      const statusPill = (STATE.selectedIndex === 0 || m.isLatest) ? '🆕 NEW' : '🕰️ ANCIEN';
+      $('#top-sub').textContent = `${statusPill} • ${m.subtitle || m.slot} • Chapitre ${m.chapter ?? '?'} • Save PS5 : ${m.savedAtLocal || m.mtimeIso || data.generatedAt}`;
       render();
     }
 
@@ -1377,9 +1380,15 @@
               </div>
             </div>
             <div class="save-meta">
+              <div style="margin-bottom:8px;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center;">
+                ${(STATE.selectedIndex === 0 || r.meta.isLatest)
+                  ? '<span class="badge b-done" style="font-size:11.5px;padding:4px 10px;">🆕 NEW — Dernière sauvegarde</span>'
+                  : '<span class="badge b-prog" style="font-size:11.5px;padding:4px 10px;background:rgba(245,158,11,0.18);color:#fde68a;border-color:rgba(245,158,11,0.5);">🕰️ ANCIEN</span><button class="btn" id="hero-back-new" style="padding:3px 9px;font-size:11px;border-color:#22c55e;color:#86efac;">⚡ Revenir sur NEW</button>'}
+              </div>
               <b>${doneLines} / ${lines.length}</b> catégories à 100 %<br/>
               Il te manque <b>${(100 - pct).toFixed(2).replace('.', ',')} %</b>
-              ${r.meta.totalMoney != null ? `<div style="margin-top:8px;font-size:12px;color:#86efac;">💰 Total : <b>${fmtMoney(r.meta.totalMoney)}</b></div>` : ''}
+              ${r.meta.savedAtLocal ? `<div style="margin-top:4px;font-size:11.5px;color:var(--muted);">🕒 Save PS5 : <b>${esc(r.meta.savedAtLocal)}</b></div>` : ''}
+              ${r.meta.totalMoney != null ? `<div style="margin-top:6px;font-size:12px;color:#86efac;">💰 Total : <b>${fmtMoney(r.meta.totalMoney)}</b></div>` : ''}
             </div>
           </div>
 
@@ -2453,6 +2462,13 @@
         window.LeonidaWorld.bind(r, render);
       }
 
+      const heroBackNew = document.getElementById('hero-back-new');
+      if (heroBackNew) heroBackNew.onclick = () => {
+        STATE.selectedIndex = 0;
+        const sel = $('#save-select');
+        if (sel) sel.value = '0';
+        loadReport(0);
+      };
       const proHud = document.getElementById('pro-open-hud');
       if (proHud) proHud.onclick = () => window.LeonidaProTips?.toggleMiniHUD?.();
       const proBible = document.getElementById('pro-open-bible');
@@ -2620,7 +2636,7 @@
       STATE.selectedIndex = Number(e.target.value || 0);
       loadReport(STATE.selectedIndex);
     };
-    $('#refresh-btn').onclick = () => loadSaves();
+    $('#refresh-btn').onclick = () => loadSaves(true);
 
     loadSaves();
 

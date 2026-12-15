@@ -9,6 +9,8 @@ window.PS5Sync = (() => {
     pollTimer: null,
     discovered: [],
     lastDoneJobId: null,
+    lastDecryptedSet: null,
+    waitNewSaveUntil: 0,
     errorBanner: '',
     infoBanner: '',
     reuseCache: true,
@@ -62,13 +64,50 @@ window.PS5Sync = (() => {
       else if (!silent) S.errorBanner = '';
 
       const job = S.status?.job || {};
+      const slots = S.status?.slots || [];
+      const selId = S.status?.selectionId || '';
+      const curDecEntries = slots
+        .filter(sl => sl.decrypt === null)
+        .map(sl => `${selId}:${sl.file}:${sl.savedAt || ''}:${sl.size || ''}`);
+      const autoSlot = slots.find(sl => sl.file === 'sdimg_sce_sdmemory');
+      const anyActiveDecrypt = slots.some(sl => sl.decrypt && sl.decrypt !== 'waiting');
+      const autoStillDecrypting = Boolean(
+        job.kind === 'download' && job.status === 'done' && autoSlot && autoSlot.decrypt !== null
+      );
+
+      let reloadedNow = false;
       if (job.status === 'done' && job.id && job.id !== S.lastDoneJobId) {
         S.lastDoneJobId = job.id;
         if (job.kind === 'download') {
-          S.infoBanner = '🎉 Sauvegarde PS5 récupérée et déchiffrée ! Ton tracker est à jour.';
-          if (typeof window.reloadTrackerSaves === 'function') window.reloadTrackerSaves(true);
+          if (autoStillDecrypting || anyActiveDecrypt) {
+            S.waitNewSaveUntil = Date.now() + 90000;
+            S.infoBanner = '⏳ Copie PS5 terminée ! Déchiffrement final de ta nouvelle sauvegarde [NEW] en cours (10–25 s)… Mise à jour automatique dès que c’est prêt !';
+          } else {
+            S.waitNewSaveUntil = Date.now() + 25000;
+            S.infoBanner = '🎉 Nouvelle sauvegarde [NEW] récupérée et activée ! Les précédentes ont été passées en [ANCIEN].';
+            if (typeof window.reloadTrackerSaves === 'function') {
+              window.reloadTrackerSaves(true);
+              reloadedNow = true;
+            }
+            window.GTA6Tools?.toast?.('🆕 Nouvelle sauvegarde [NEW] activée !');
+          }
         } else if (job.kind === 'pair') {
           S.infoBanner = '🎉 PS5 appairée avec succès ! Tu peux quitter l’écran Transfert de données sur ta PS5 et cliquer sur « Récupérer ma dernière save ».';
+        }
+      }
+
+      if (S.lastDecryptedSet === null) {
+        S.lastDecryptedSet = new Set(curDecEntries);
+      } else {
+        const hasNewlyDecrypted = curDecEntries.some(k => !S.lastDecryptedSet.has(k));
+        curDecEntries.forEach(k => S.lastDecryptedSet.add(k));
+        if (hasNewlyDecrypted) {
+          if (!autoStillDecrypting && !anyActiveDecrypt) S.waitNewSaveUntil = 0;
+          if (!reloadedNow) {
+            S.infoBanner = '🆕 Nouvelle sauvegarde [NEW] déchiffrée et activée automatiquement ! Les précédentes sont passées en [ANCIEN].';
+            if (typeof window.reloadTrackerSaves === 'function') window.reloadTrackerSaves(true);
+            window.GTA6Tools?.toast?.('🆕 Nouvelle sauvegarde [NEW] chargée automatiquement !');
+          }
         }
       }
 
@@ -79,8 +118,9 @@ window.PS5Sync = (() => {
         S.lastOpenedLink = sLink;
         fetch('/api/system/open-url', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: sLink }) }).catch(() => {});
       }
-      const needPoll = job.status === 'running' || signActive;
-      schedulePoll(needPoll ? 1400 : 0);
+      const waitingBgDecrypt = S.waitNewSaveUntil > Date.now() || anyActiveDecrypt || autoStillDecrypting;
+      const needPoll = job.status === 'running' || signActive || waitingBgDecrypt;
+      schedulePoll(needPoll ? 1500 : 0, waitingBgDecrypt);
     } catch (e) {
       S.errorBanner = 'Impossible de joindre le serveur local : ' + e.message;
     } finally {
@@ -89,9 +129,9 @@ window.PS5Sync = (() => {
     }
   }
 
-  function schedulePoll(ms) {
+  function schedulePoll(ms, bgWatch = false) {
     if (S.pollTimer) { clearTimeout(S.pollTimer); S.pollTimer = null; }
-    if (ms > 0 && S.host && document.body.contains(S.host)) {
+    if (ms > 0 && (bgWatch || (S.host && document.body.contains(S.host)))) {
       S.pollTimer = setTimeout(() => fetchStatus(true), ms);
     }
   }
@@ -386,7 +426,7 @@ window.PS5Sync = (() => {
   }
 
   function render() {
-    if (!S.host) return;
+    if (!S.host || !document.body.contains(S.host)) return;
     if (S.loading && !S.status) {
       S.host.innerHTML = '<div class="loading">Connexion au moteur local de synchronisation PS5…</div>';
       return;
@@ -587,7 +627,9 @@ window.PS5Sync = (() => {
                   <div class="item-desc">${esc(sl.file)} ${sl.savedAt ? '• ' + esc(sl.savedAt) : ''}</div>
                 </div>
                 ${sl.decrypt
-                  ? `<button class="btn" data-decrypt-slot="${esc(sl.file)}" ${isRunning ? 'disabled' : ''}>🔓 Déchiffrer</button>`
+                  ? (sl.decrypt !== 'waiting'
+                      ? '<span class="badge b-prog">⏳ Déchiffrement auto en cours…</span>'
+                      : `<button class="btn" data-decrypt-slot="${esc(sl.file)}" ${isRunning ? 'disabled' : ''}>🔓 Déchiffrer</button>`)
                   : '<span class="badge b-done">✅ Déchiffrée</span>'}
               </div>
             `).join('')}
@@ -654,7 +696,10 @@ window.PS5Sync = (() => {
       if (acc) btn.onclick = () => runAction('choose-account', { owner: acc.id || acc.owner, title: acc.title ?? null }, 'Compte sélectionné, copie des sauvegardes en cours…');
     });
     S.host.querySelectorAll('[data-decrypt-slot]').forEach(btn => {
-      btn.onclick = () => runAction('decrypt-slot', { selectionId: st.selectionId, file: btn.dataset.decryptSlot }, 'Déchiffrement de cet emplacement…');
+      btn.onclick = () => {
+        S.waitNewSaveUntil = Date.now() + 90000;
+        runAction('decrypt-slot', { selectionId: st.selectionId, file: btn.dataset.decryptSlot }, '⏳ Déchiffrement de cet emplacement en cours… Le tracker se mettra à jour automatiquement.');
+      };
     });
   }
 

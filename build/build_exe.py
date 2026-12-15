@@ -7,7 +7,7 @@ import zlib
 import zipfile
 from pathlib import Path
 
-APP_VERSION = '2.8.2'
+APP_VERSION = '2.8.3'
 BUILD_VERSION = f'{APP_VERSION}-sg1.62.0'
 TRACKER_DIR = Path(__file__).resolve().parent.parent
 SG_APP_DIR = (
@@ -733,7 +733,8 @@ def main():
     ico_path = BUILD_DIR / 'leonida.ico'
     zip_path = BUILD_DIR / 'payload.zip'
     cs_path = BUILD_DIR / 'LeonidaTrackerLauncher.cs'
-    exe_path = DIST_DIR / 'LeonidaTracker.exe'
+    build_exe = BUILD_DIR / 'LeonidaTracker.exe'
+    dist_exe = DIST_DIR / 'LeonidaTracker.exe'
 
     make_icon_ico(ico_path)
     print(f'[OK] Icone creee : {ico_path}')
@@ -749,7 +750,7 @@ def main():
         '/target:winexe',
         '/optimize+',
         '/platform:x64',
-        f'/out:{exe_path}',
+        f'/out:{build_exe}',
         f'/win32icon:{ico_path}',
         '/reference:System.IO.Compression.dll',
         '/reference:System.IO.Compression.FileSystem.dll',
@@ -765,8 +766,14 @@ def main():
         print('STDERR:', r.stderr)
         raise SystemExit(r.returncode)
 
-    mb = exe_path.stat().st_size / (1024 * 1024)
-    print(f'[OK] LeonidaTracker.exe compile avec succes : {exe_path} ({mb:.2f} Mo)')
+    mb = build_exe.stat().st_size / (1024 * 1024)
+    print(f'[OK] LeonidaTracker.exe compile avec succes : {build_exe} ({mb:.2f} Mo)')
+    try:
+        import shutil
+        shutil.copy2(build_exe, dist_exe)
+        print(f'[OK] Copie dans dist : {dist_exe}')
+    except PermissionError:
+        print(f'[INFO] dist/LeonidaTracker.exe est en cours d execution — build disponible dans {build_exe}')
 
 
 if __name__ == '__main__':

@@ -761,8 +761,9 @@ window.TrackerTools = (() => {
     const ov = document.createElement('div');
     ov.className = 'cmd-overlay';
     const optsHtml = saves.map((s, i) => {
+      const tag = (i === 0 || s.isLatest || s.statusTag === 'NEW') ? '🆕 NEW' : '🕰️ ANCIEN';
       const pct = s.overall != null ? ` (${String(s.overall).replace('.', ',')} %)` : '';
-      return `<option value="${i}">${esc(s.subtitle || s.slot)}${pct} — ${esc(s.mtimeIso)}</option>`;
+      return `<option value="${i}">${tag} — ${esc(s.subtitle || s.slot)}${pct} — ${esc(s.savedAtLocal || s.mtimeIso)}</option>`;
     }).join('');
 
     ov.innerHTML = `
