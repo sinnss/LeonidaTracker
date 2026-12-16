@@ -6,7 +6,7 @@
 window.LeonidaMap = (() => {
   const CHECKED_KEY = 'gta6-tracker-map-checked-v1';
   const NOTES_KEY = 'gta6-tracker-map-notes-v1';
-  const THEME_KEY = 'gta6-tracker-map-theme-v1';
+  const THEME_KEY = 'gta6-tracker-map-theme-v2';
 
   let pinNotes = {};
   try { pinNotes = JSON.parse(localStorage.getItem(NOTES_KEY) || '{}') || {}; } catch (_) { pinNotes = {}; }
@@ -15,9 +15,114 @@ window.LeonidaMap = (() => {
   }
 
   const GM_KIND = { depth: 1, land: 10, sand: 11, wild: 12, park: 13, building: 20 };
+  const MM_KIND = {
+    shallow1: 1, shallow2: 2, water: 3, rural: 4, farm: 5, wetland: 6, town: 7,
+    sand: 8, park: 9, river: 10, runway: 11,
+    minor: 20, street: 21, main: 22, motorway: 23, rail: 24, building: 30,
+  };
+  const MM_AREAS = ['shallow1', 'shallow2', 'water', 'rural', 'farm', 'wetland', 'town', 'sand', 'park', 'river', 'runway'];
+  const MM_ROADS = ['minor', 'street', 'main', 'motorway'];
   const ROAD_KINDS = ['motorway', 'main', 'street', 'minor', 'rail', 'track'];
   const ROAD_ORDER = ['track', 'rail', 'minor', 'street', 'main', 'motorway'];
   const PAD = 24;
+
+  // Authentic GTA VI PS5 Pause-Menu Map Palette (0.25m official minimap.bin vectors + 2.5D height-shaded buildings)
+  const MM_PAL_PS5 = {
+    sea: '#66a9cf',
+    area: {
+      shallow1: '#7ebde0',
+      shallow2: '#98d1ec',
+      water: '#86c2e2',
+      rural: '#e7ebd9',
+      farm: '#ecead6',
+      wetland: '#d6e5cc',
+      town: '#efede6',
+      sand: '#f5e7c4',
+      park: '#bee0b4',
+      river: '#8ec7e4',
+      runway: '#d6d1c5',
+    },
+    bldLow: '#dcd5c8',
+    bldMid: '#cfd6e0',
+    bldTall: '#bcc8db',
+    bldEdge: '#9faec2',
+    bldShadow: 'rgba(15, 23, 42, 0.19)',
+    rail: '#9b958b',
+    border: 'rgba(15, 23, 42, 0.22)',
+    road: {
+      minor:    { w: 4.0, fill: '#ffffff', edge: '#ddd7cb', px: 0.7, far: 5.0 },
+      street:   { w: 6.2, fill: '#ffffff', edge: '#cfc8ba', px: 1.0, far: 11.5 },
+      main:     { w: 9.2, fill: '#fff5d1', edge: '#dcc282', px: 1.45, far: 34.0 },
+      motorway: { w: 11.0, fill: '#fabf5e', edge: '#c9862d', px: 2.15, far: Infinity },
+    },
+    labelCounty: 'rgba(15, 23, 42, 0.56)',
+    labelCountyStroke: 'rgba(255, 255, 255, 0.85)',
+    labelTown: '#0f172a',
+    labelTownStroke: 'rgba(255, 255, 255, 0.95)',
+    labelArea: '#1e293b',
+    labelAreaStroke: 'rgba(255, 255, 255, 0.90)',
+  };
+
+  // Sleek Vice-Night PS5 Dark Map Palette (high-contrast roads & glowing 2.5D skyline)
+  const MM_PAL_NIGHT = {
+    sea: '#081322',
+    area: {
+      shallow1: '#0c1b31',
+      shallow2: '#112542',
+      water: '#0e1f38',
+      rural: '#181f2b',
+      farm: '#1b212d',
+      wetland: '#152524',
+      town: '#1d2433',
+      sand: '#272b38',
+      park: '#172e26',
+      river: '#122947',
+      runway: '#293040',
+    },
+    bldLow: '#2b3447',
+    bldMid: '#354159',
+    bldTall: '#435374',
+    bldEdge: '#56688e',
+    bldShadow: 'rgba(2, 6, 15, 0.50)',
+    rail: '#5b647a',
+    border: 'rgba(148, 163, 184, 0.24)',
+    road: {
+      minor:    { w: 4.0, fill: '#313b50', edge: '#141925', px: 0.7, far: 5.0 },
+      street:   { w: 6.2, fill: '#414e6b', edge: '#121722', px: 1.0, far: 11.5 },
+      main:     { w: 9.2, fill: '#5b6c92', edge: '#111622', px: 1.45, far: 34.0 },
+      motorway: { w: 11.0, fill: '#dda14a', edge: '#472e0d', px: 2.15, far: Infinity },
+    },
+    labelCounty: 'rgba(226, 232, 240, 0.50)',
+    labelCountyStroke: 'rgba(6, 10, 18, 0.90)',
+    labelTown: '#f8fafc',
+    labelTownStroke: 'rgba(6, 10, 18, 0.96)',
+    labelArea: '#bae6fd',
+    labelAreaStroke: 'rgba(6, 10, 18, 0.92)',
+  };
+
+  // Satellite overlay palette (crisp PS5 roads & subtle building outlines over real land.webp relief)
+  const MM_PAL_SAT = {
+    sea: '#0c2338',
+    bldLow: 'rgba(226, 232, 240, 0.24)',
+    bldMid: 'rgba(241, 245, 249, 0.34)',
+    bldTall: 'rgba(255, 255, 255, 0.44)',
+    bldEdge: 'rgba(15, 23, 42, 0.65)',
+    bldShadow: 'rgba(0, 0, 0, 0.32)',
+    rail: 'rgba(180, 190, 204, 0.78)',
+    border: 'rgba(255, 255, 255, 0.32)',
+    road: {
+      minor:    { w: 3.8, fill: 'rgba(248, 250, 252, 0.72)', edge: 'rgba(15, 23, 42, 0.40)', px: 0.65, far: 4.5 },
+      street:   { w: 5.8, fill: 'rgba(255, 255, 255, 0.85)', edge: 'rgba(15, 23, 42, 0.55)', px: 0.95, far: 10.5 },
+      main:     { w: 8.6, fill: 'rgba(255, 248, 214, 0.92)', edge: 'rgba(30, 25, 15, 0.65)', px: 1.35, far: 32.0 },
+      motorway: { w: 10.6, fill: '#f9c765', edge: '#614111', px: 2.05, far: Infinity },
+    },
+    labelCounty: 'rgba(241, 245, 249, 0.72)',
+    labelCountyStroke: 'rgba(6, 10, 18, 0.90)',
+    labelTown: '#ffffff',
+    labelTownStroke: 'rgba(6, 10, 18, 0.96)',
+    labelArea: '#e0f2fe',
+    labelAreaStroke: 'rgba(6, 10, 18, 0.92)',
+  };
 
   const PAL_LIGHT = {
     deep: '#246f8f',
@@ -78,6 +183,7 @@ window.LeonidaMap = (() => {
     leonida: null,
     world: null,
     game: null,
+    minimap: null,     // Official 0.25m PS5 pause-map vector geometry (minimap.bin.gz)
     places: null,
     meta: { groupsFr: {}, catsFr: {} },
     catsById: {},
@@ -89,7 +195,7 @@ window.LeonidaMap = (() => {
     cardTeamFilter: 'all', // 'all' | 'recommended15' | '<teamName>'
     showLabels: true,
     fullscreen: false,
-    theme: localStorage.getItem(THEME_KEY) || 'dark',
+    theme: localStorage.getItem(THEME_KEY) || 'ps5',
     catSearch: '',
     selectedPin: null,
     hoveredPin: null,
@@ -360,6 +466,231 @@ window.LeonidaMap = (() => {
     G.bordersPath = bp;
   }
 
+  function parseMinimap(buf) {
+    if (!magic(buf, 'SGMM')) throw new Error('minimap: not SGMM');
+    const dv = new DataView(buf);
+    if (dv.getUint16(4, true) !== 1) throw new Error('minimap: not version 1');
+    const ns = dv.getUint32(6, true);
+    const squares = [];
+    let o = 10, total = 0;
+    for (let s = 0; s < ns; s++) {
+      const col = dv.getInt16(o, true), row = dv.getInt16(o + 2, true), nl = dv.getUint16(o + 4, true);
+      o += 6;
+      const ox = col * 1024, oy = row * 1024;
+      const sq = { box: [ox, oy, ox + 1024, oy + 1024], kinds: new Map(), bld: null };
+      for (let l = 0; l < nl; l++) {
+        const kind = dv.getUint8(o), np = dv.getUint32(o + 1, true), isB = (kind === MM_KIND.building);
+        o += 5;
+        const polys = [], box = [Infinity, Infinity, -Infinity, -Infinity];
+        const h = isB ? new Float32Array(np) : null;
+        const base = isB ? new Float32Array(np) : null;
+        for (let p = 0; p < np; p++) {
+          const nr = dv.getUint8(o++), rings = [];
+          for (let r = 0; r < nr; r++) {
+            const m = dv.getUint16(o, true), a = new Float32Array(2 * m);
+            o += 2;
+            let x = ox * 4, y = oy * 4;
+            for (let j = 0; j < m; j++, o += 4) {
+              x += dv.getInt16(o, true);
+              y += dv.getInt16(o + 2, true);
+              const wx = x / 4, wy = y / 4;
+              a[2 * j] = wx;
+              a[2 * j + 1] = wy;
+              if (wx < box[0]) box[0] = wx; if (wx > box[2]) box[2] = wx;
+              if (wy < box[1]) box[1] = wy; if (wy > box[3]) box[3] = wy;
+            }
+            rings.push(a);
+          }
+          polys.push(rings);
+          if (isB) {
+            h[p] = dv.getUint16(o, true) / 10;
+            base[p] = dv.getInt16(o + 2, true) / 10;
+            o += 4;
+          }
+        }
+        total += np;
+        const layer = { polys, box, path: null };
+        if (isB) sq.bld = Object.assign(layer, { h, base, tiers: null });
+        else sq.kinds.set(kind, layer);
+      }
+      squares.push(sq);
+    }
+    return { n: total, squares };
+  }
+
+  function mmPolysPath(layer) {
+    if (layer.path) return layer.path;
+    const p = new Path2D();
+    for (const rings of layer.polys) {
+      for (const r of rings) {
+        if (r.length < 4) continue;
+        p.moveTo(r[0], r[1]);
+        for (let j = 2; j < r.length; j += 2) p.lineTo(r[j], r[j + 1]);
+        p.closePath();
+      }
+    }
+    return (layer.path = p);
+  }
+
+  function mmBuildingTiers(bld) {
+    if (bld.tiers) return bld.tiers;
+    const low = new Path2D(), mid = new Path2D(), tall = new Path2D();
+    let hasLow = false, hasMid = false, hasTall = false;
+    const polys = bld.polys, hs = bld.h;
+    for (let i = 0; i < polys.length; i++) {
+      const h = hs ? hs[i] : 8;
+      let target;
+      if (h >= 34) { target = tall; hasTall = true; }
+      else if (h >= 13) { target = mid; hasMid = true; }
+      else { target = low; hasLow = true; }
+      for (const r of polys[i]) {
+        if (r.length < 4) continue;
+        target.moveTo(r[0], r[1]);
+        for (let j = 2; j < r.length; j += 2) target.lineTo(r[j], r[j + 1]);
+        target.closePath();
+      }
+    }
+    return (bld.tiers = {
+      low: hasLow ? low : null,
+      mid: hasMid ? mid : null,
+      tall: hasTall ? tall : null,
+    });
+  }
+
+  function getActiveMmPal() {
+    if (M.theme === 'dark') return MM_PAL_NIGHT;
+    if (M.theme === 'satellite') return MM_PAL_SAT;
+    return MM_PAL_PS5;
+  }
+
+  function paintMinimapLayers(ctx, mm, q, one, pal, isSat, bordersPath) {
+    const sq = [];
+    for (let i = 0; i < mm.squares.length; i++) {
+      const s = mm.squares[i];
+      if (hits(s.box, q, 12)) sq.push(s);
+    }
+
+    // 1. Land, shallow sea, rivers, parks, sand, runways (skipped in Satellite so land.webp photo shines through)
+    if (!isSat && pal.area) {
+      for (const name of MM_AREAS) {
+        const code = MM_KIND[name];
+        const col = pal.area[name];
+        if (!col) continue;
+        ctx.fillStyle = col;
+        for (let i = 0; i < sq.length; i++) {
+          const L = sq[i].kinds.get(code);
+          if (L && hits(L.box, q, 2)) ctx.fill(mmPolysPath(L), 'evenodd');
+        }
+      }
+    }
+
+    // 2. Subtle county borders when zoomed out
+    if (bordersPath && one > 3) {
+      ctx.strokeStyle = pal.border || 'rgba(148,163,184,0.22)';
+      ctx.lineWidth = one * 1.25;
+      ctx.setLineDash([one * 6, one * 6]);
+      ctx.stroke(bordersPath);
+      ctx.setLineDash([]);
+    }
+
+    // 3. Official 0.25m Buildings with 2.5D height-tiered roofs & PS5 cast shadows!
+    if (one < 18) {
+      const alpha = one > 11 ? 0.50 : (one > 7 ? 0.80 : 1.0);
+      ctx.globalAlpha = alpha;
+      const drawShadows = one < 4.5 && pal.bldShadow;
+      const drawEdges = one < 2.8 && pal.bldEdge;
+      ctx.lineWidth = Math.min(one * 0.75, 0.9);
+      ctx.strokeStyle = pal.bldEdge || 'rgba(0,0,0,0.3)';
+
+      // Cast drop-shadows for mid-rise & skyscrapers (gives instant PS5 architectural depth!)
+      if (drawShadows) {
+        ctx.fillStyle = pal.bldShadow;
+        ctx.save();
+        ctx.translate(2.2, -2.2);
+        for (let i = 0; i < sq.length; i++) {
+          const L = sq[i].bld;
+          if (!L || !hits(L.box, q, 8)) continue;
+          const tr = mmBuildingTiers(L);
+          if (tr.mid) ctx.fill(tr.mid, 'nonzero');
+        }
+        ctx.translate(2.6, -2.6);
+        for (let i = 0; i < sq.length; i++) {
+          const L = sq[i].bld;
+          if (!L || !hits(L.box, q, 10)) continue;
+          const tr = mmBuildingTiers(L);
+          if (tr.tall) ctx.fill(tr.tall, 'nonzero');
+        }
+        ctx.restore();
+      }
+
+      // Low / Mid / Tall building fills + crisp roof outlines
+      const tierDefs = [
+        ['low', pal.bldLow],
+        ['mid', pal.bldMid],
+        ['tall', pal.bldTall],
+      ];
+      for (const [tk, col] of tierDefs) {
+        ctx.fillStyle = col;
+        for (let i = 0; i < sq.length; i++) {
+          const L = sq[i].bld;
+          if (!L || !hits(L.box, q, 2)) continue;
+          const p = mmBuildingTiers(L)[tk];
+          if (!p) continue;
+          ctx.fill(p, 'nonzero');
+          if (drawEdges) ctx.stroke(p);
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // 4. Official Real-Width PS5 Road Polygons (casing pass then fill pass so every junction & highway ramp blends seamlessly!)
+    const shown = MM_ROADS.filter(k => one <= pal.road[k].far);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (const pass of ['edge', 'fill']) {
+      for (const k of shown) {
+        const st = pal.road[k];
+        const code = MM_KIND[k];
+        if (pass === 'edge' && (!st.edge || (k === 'minor' && one > 2.2) || (k === 'street' && one > 5.5))) continue;
+        const grow = Math.max(0, st.px * one - st.w);
+        for (let i = 0; i < sq.length; i++) {
+          const L = sq[i].kinds.get(code);
+          if (!L || !hits(L.box, q, 14)) continue;
+          const p = mmPolysPath(L);
+          if (pass === 'edge') {
+            ctx.strokeStyle = st.edge;
+            ctx.lineWidth = Math.max(one * 1.25, 0.75) + grow;
+            ctx.stroke(p);
+          } else {
+            ctx.fillStyle = st.fill;
+            ctx.fill(p, 'nonzero');
+            if (grow > 0) {
+              ctx.strokeStyle = st.fill;
+              ctx.lineWidth = grow;
+              ctx.stroke(p);
+            }
+          }
+        }
+      }
+    }
+
+    // 5. Railways
+    if (one <= 22 && pal.rail) {
+      ctx.fillStyle = pal.rail;
+      ctx.strokeStyle = pal.rail;
+      for (let i = 0; i < sq.length; i++) {
+        const L = sq[i].kinds.get(MM_KIND.rail);
+        if (!L || !hits(L.box, q, 4)) continue;
+        const p = mmPolysPath(L);
+        ctx.fill(p, 'nonzero');
+        if (one > 1.4) {
+          ctx.lineWidth = Math.min(one * 0.85, 2.8);
+          ctx.stroke(p);
+        }
+      }
+    }
+  }
+
   function areaPath(c) {
     if (c.path) return c.path;
     const p = new Path2D();
@@ -416,12 +747,13 @@ window.LeonidaMap = (() => {
     }
     M.loading = true;
     try {
-      const [leoRes, placesRes, metaRes, gmRes, wdRes] = await Promise.all([
+      const [leoRes, placesRes, metaRes, gmRes, wdRes, mmRes] = await Promise.all([
         fetch('/map/leonida.json'),
         fetch('/map/places.json'),
         fetch('/api/map-meta'),
         fetch('/map/gamemap.bin.gz'),
         fetch('/map/world.bin.gz'),
+        fetch('/map/minimap.bin.gz').catch(() => null),
       ]);
       M.leonida = await leoRes.json();
       M.places = await placesRes.json();
@@ -430,13 +762,17 @@ window.LeonidaMap = (() => {
       for (const c of (M.places.cats || [])) M.catsById[c.id] = c;
       buildSearchIndex();
 
-      const [gmBuf, wdBuf] = await Promise.all([
+      const [gmBuf, wdBuf, mmBuf] = await Promise.all([
         gmRes.arrayBuffer().then(gunzip),
         wdRes.arrayBuffer().then(gunzip),
+        mmRes && mmRes.ok ? mmRes.arrayBuffer().then(gunzip).catch(() => null) : Promise.resolve(null),
       ]);
       M.world = parseWorld(wdBuf);
       M.game = parseGameMap(gmBuf);
       prepareRoads(M.game, M.world);
+      if (mmBuf) {
+        try { M.minimap = parseMinimap(mmBuf); } catch (e) { console.warn('minimap parse failed:', e); M.minimap = null; }
+      }
       // Preload real Leonida satellite/relief raster texture for Satellite mode
       if (!M.landImg) {
         const img = new Image();
@@ -561,7 +897,9 @@ window.LeonidaMap = (() => {
       }
       const ctx = M.baseCtx;
       const isSat = M.theme === 'satellite';
-      const PAL = M.theme === 'light' ? PAL_LIGHT : PAL_DARK;
+      const mmPal = getActiveMmPal();
+      const PAL = (M.theme === 'light' || M.theme === 'ps5') ? PAL_LIGHT : PAL_DARK;
+      const labelPal = M.minimap ? mmPal : PAL;
       const G = M.game;
       const x0 = M.cx - (w / 2) * M.mpp;
       const y1 = M.cy + (h / 2) * M.mpp;
@@ -569,7 +907,7 @@ window.LeonidaMap = (() => {
       const q = [x0, y1 - h * M.mpp, x0 + w * M.mpp, y1];
 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = isSat ? '#0c2338' : PAL.deep;
+      ctx.fillStyle = M.minimap ? mmPal.sea : (isSat ? '#0c2338' : PAL.deep);
       ctx.fillRect(0, 0, cw, ch);
 
       if (isSat && M.landImg && M.landImg.complete && M.landImg.naturalWidth && (M.leonida?.land || M.leonida?.ground)) {
@@ -578,6 +916,8 @@ window.LeonidaMap = (() => {
         const sy0 = (y1 - gr.yMax) / mppCanvas;
         const sw = (gr.xMax - gr.xMin) / mppCanvas;
         const sh = (gr.yMax - gr.yMin) / mppCanvas;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(M.landImg, sx0, sy0, sw, sh);
       }
 
@@ -585,99 +925,103 @@ window.LeonidaMap = (() => {
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
 
-    for (const L of G.layers) {
-      if (L.kind >= GM_KIND.building) {
-        if (L.kind !== GM_KIND.building || one > 28) continue;
-        ctx.fillStyle = isSat ? 'rgba(226, 232, 240, 0.36)' : PAL.block;
-        ctx.strokeStyle = isSat ? 'rgba(15, 23, 42, 0.65)' : PAL.blockEdge;
-        ctx.lineWidth = Math.min(one * 0.85, 1.3);
-        for (const c of L.chunks) {
-          if (hits(c.box, q, 2)) {
-            const p = areaPath(c);
-            ctx.fill(p, 'evenodd');
-            if (one < 3.5) ctx.stroke(p);
+      if (M.minimap) {
+        paintMinimapLayers(ctx, M.minimap, q, one, mmPal, isSat, G.bordersPath);
+      } else {
+        for (const L of G.layers) {
+          if (L.kind >= GM_KIND.building) {
+            if (L.kind !== GM_KIND.building || one > 28) continue;
+            ctx.fillStyle = isSat ? 'rgba(226, 232, 240, 0.36)' : PAL.block;
+            ctx.strokeStyle = isSat ? 'rgba(15, 23, 42, 0.65)' : PAL.blockEdge;
+            ctx.lineWidth = Math.min(one * 0.85, 1.3);
+            for (const c of L.chunks) {
+              if (hits(c.box, q, 2)) {
+                const p = areaPath(c);
+                ctx.fill(p, 'evenodd');
+                if (one < 3.5) ctx.stroke(p);
+              }
+            }
+            continue;
+          }
+          if (isSat) continue;
+          ctx.fillStyle = L.kind < GM_KIND.land
+            ? (PAL.depth[L.kind - GM_KIND.depth] || PAL.deep)
+            : ({ [GM_KIND.land]: PAL.land, [GM_KIND.sand]: PAL.sand, [GM_KIND.wild]: PAL.wild, [GM_KIND.park]: PAL.park }[L.kind] || PAL.land);
+          for (const c of L.chunks) {
+            if (hits(c.box, q, PAD)) ctx.fill(areaPath(c), 'evenodd');
           }
         }
-        continue;
-      }
-      if (isSat) continue;
-      ctx.fillStyle = L.kind < GM_KIND.land
-        ? (PAL.depth[L.kind - GM_KIND.depth] || PAL.deep)
-        : ({ [GM_KIND.land]: PAL.land, [GM_KIND.sand]: PAL.sand, [GM_KIND.wild]: PAL.wild, [GM_KIND.park]: PAL.park }[L.kind] || PAL.land);
-      for (const c of L.chunks) {
-        if (hits(c.box, q, PAD)) ctx.fill(areaPath(c), 'evenodd');
-      }
-    }
 
-    if (G.bordersPath && one > 2.5) {
-      ctx.strokeStyle = PAL.border;
-      ctx.lineWidth = one * 1.4;
-      ctx.setLineDash([one * 6, one * 6]);
-      ctx.stroke(G.bordersPath);
+        if (G.bordersPath && one > 2.5) {
+          ctx.strokeStyle = PAL.border;
+          ctx.lineWidth = one * 1.4;
+          ctx.setLineDash([one * 6, one * 6]);
+          ctx.stroke(G.bordersPath);
+          ctx.setLineDash([]);
+        }
+
+        const shown = ROAD_ORDER.filter(k => one <= RS[k].far && G.roads[k]?.length);
+        for (const pass of ['edge', 'fill']) {
+          for (const k of shown) {
+            const st = PAL.roads ? { ...RS[k], ...PAL.roads[k] } : RS[k];
+            if (pass === 'edge' && !st.edge) continue;
+            const wFill = Math.max(st.w, st.px * one);
+            const wEdge = wFill + Math.max(2.2, 1.35 * one);
+            ctx.lineWidth = pass === 'edge' ? wEdge : wFill;
+            ctx.strokeStyle = pass === 'edge' ? st.edge : st.fill;
+            ctx.setLineDash(st.dash && pass === 'fill' ? st.dash.map(v => v * Math.max(one, 1)) : []);
+            ctx.lineCap = st.dash ? 'butt' : 'round';
+            for (const s of G.roads[k]) {
+              if (hits(s.box, q, 24)) ctx.stroke(roadPath(s));
+            }
+          }
+        }
+      }
       ctx.setLineDash([]);
-    }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const shown = ROAD_ORDER.filter(k => one <= RS[k].far && G.roads[k]?.length);
-    for (const pass of ['edge', 'fill']) {
-      for (const k of shown) {
-        const st = PAL.roads ? { ...RS[k], ...PAL.roads[k] } : RS[k];
-        if (pass === 'edge' && !st.edge) continue;
-        const wFill = Math.max(st.w, st.px * one);
-        const wEdge = wFill + Math.max(2.2, 1.35 * one);
-        ctx.lineWidth = pass === 'edge' ? wEdge : wFill;
-        ctx.strokeStyle = pass === 'edge' ? st.edge : st.fill;
-        ctx.setLineDash(st.dash && pass === 'fill' ? st.dash.map(v => v * Math.max(one, 1)) : []);
-        ctx.lineCap = st.dash ? 'butt' : 'round';
-        for (const s of G.roads[k]) {
-          if (hits(s.box, q, 24)) ctx.stroke(roadPath(s));
+      // Place names (crisp PS5 typography)
+      if (M.showLabels && Array.isArray(M.leonida?.places)) {
+        const taken = [];
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const rank = { town: 0, county: 1, area: 2 };
+        const sorted = [...M.leonida.places].sort((a, b) => (rank[a.kind] ?? 3) - (rank[b.kind] ?? 3));
+
+        for (const pl of sorted) {
+          if (pl.kind === 'county' && one < 6) continue;
+          if (pl.kind === 'town' && (one > 36 || one < 0.7)) continue;
+          if (pl.kind === 'area' && one > 11) continue;
+          const [sx, sy] = worldToScreen(pl.x, pl.y);
+          if (sx < -60 || sx > w + 60 || sy < -24 || sy > h + 24) continue;
+
+          let text = pl.name;
+          if (pl.kind === 'county') {
+            text = pl.name.toUpperCase();
+            ctx.font = '800 13px Segoe UI, sans-serif';
+            ctx.fillStyle = labelPal.labelCounty;
+            ctx.strokeStyle = labelPal.labelCountyStroke;
+            ctx.lineWidth = 3.2;
+          } else if (pl.kind === 'town') {
+            ctx.font = '800 13.5px Segoe UI, sans-serif';
+            ctx.fillStyle = labelPal.labelTown;
+            ctx.strokeStyle = labelPal.labelTownStroke;
+            ctx.lineWidth = 3.8;
+          } else {
+            ctx.font = '700 11.5px Segoe UI, sans-serif';
+            ctx.fillStyle = labelPal.labelArea;
+            ctx.strokeStyle = labelPal.labelAreaStroke;
+            ctx.lineWidth = 3.2;
+          }
+          const tw = ctx.measureText(text).width + 14;
+          const th = 19;
+          const box = [sx - tw / 2, sy - th / 2, sx + tw / 2, sy + th / 2];
+          if (taken.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+          taken.push(box);
+          ctx.strokeText(text, sx, sy);
+          ctx.fillText(text, sx, sy);
         }
       }
-    }
-    ctx.setLineDash([]);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    // Place names
-    if (M.showLabels && Array.isArray(M.leonida?.places)) {
-      const taken = [];
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const rank = { town: 0, county: 1, area: 2 };
-      const sorted = [...M.leonida.places].sort((a, b) => (rank[a.kind] ?? 3) - (rank[b.kind] ?? 3));
-
-      for (const pl of sorted) {
-        if (pl.kind === 'county' && one < 6) continue;
-        if (pl.kind === 'town' && (one > 36 || one < 0.7)) continue;
-        if (pl.kind === 'area' && one > 11) continue;
-        const [sx, sy] = worldToScreen(pl.x, pl.y);
-        if (sx < -60 || sx > w + 60 || sy < -24 || sy > h + 24) continue;
-
-        let text = pl.name;
-        if (pl.kind === 'county') {
-          text = pl.name.toUpperCase();
-          ctx.font = '800 13px Segoe UI, sans-serif';
-          ctx.fillStyle = PAL.labelCounty;
-          ctx.strokeStyle = PAL.labelCountyStroke;
-          ctx.lineWidth = 3;
-        } else if (pl.kind === 'town') {
-          ctx.font = '800 13px Segoe UI, sans-serif';
-          ctx.fillStyle = PAL.labelTown;
-          ctx.strokeStyle = PAL.labelTownStroke;
-          ctx.lineWidth = 3.5;
-        } else {
-          ctx.font = '700 11px Segoe UI, sans-serif';
-          ctx.fillStyle = PAL.labelArea;
-          ctx.strokeStyle = PAL.labelAreaStroke;
-          ctx.lineWidth = 3;
-        }
-        const tw = ctx.measureText(text).width + 12;
-        const th = 18;
-        const box = [sx - tw / 2, sy - th / 2, sx + tw / 2, sy + th / 2];
-        if (taken.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
-        taken.push(box);
-        ctx.strokeText(text, sx, sy);
-        ctx.fillText(text, sx, sy);
-      }
-    }
     } // end baseCanvas cache rebuild
 
     // Blit cached static vector map in ~0.2 ms!
@@ -972,7 +1316,7 @@ window.LeonidaMap = (() => {
   }
 
   function drawTacticalMiniMap(canvas, p, one = 0.58, tagLabel = '🛰️ Bâtiment (50m)') {
-    if (!canvas || !p || !M.game) return;
+    if (!canvas || !p || (!M.minimap && !M.game)) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = 168, h = 114;
     const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
@@ -980,7 +1324,9 @@ window.LeonidaMap = (() => {
     canvas.height = ch;
     const ctx = canvas.getContext('2d');
 
-    const PAL = M.theme === 'light' ? PAL_LIGHT : PAL_DARK;
+    const isSat = M.theme === 'satellite';
+    const mmPal = getActiveMmPal();
+    const PAL = (M.theme === 'light' || M.theme === 'ps5') ? PAL_LIGHT : PAL_DARK;
     const G = M.game;
     const x0 = p.x - (w / 2) * one;
     const y1 = p.y + (h / 2) * one;
@@ -988,49 +1334,58 @@ window.LeonidaMap = (() => {
     const q = [x0, y1 - h * one, x0 + w * one, y1];
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = PAL.deep;
+    ctx.fillStyle = M.minimap ? mmPal.sea : PAL.deep;
     ctx.fillRect(0, 0, cw, ch);
+
+    if (isSat && M.landImg && M.landImg.complete && M.landImg.naturalWidth && (M.leonida?.land || M.leonida?.ground)) {
+      const gr = M.leonida.land || M.leonida.ground;
+      ctx.drawImage(M.landImg, (gr.xMin - x0) / mppCanvas, (y1 - gr.yMax) / mppCanvas, (gr.xMax - gr.xMin) / mppCanvas, (gr.yMax - gr.yMin) / mppCanvas);
+    }
 
     ctx.setTransform(1 / mppCanvas, 0, 0, -1 / mppCanvas, -x0 / mppCanvas, y1 / mppCanvas);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
-    for (const L of G.layers) {
-      if (L.kind >= GM_KIND.building) {
-        if (L.kind !== GM_KIND.building) continue;
-        ctx.fillStyle = PAL.block;
-        ctx.strokeStyle = PAL.blockEdge;
-        ctx.lineWidth = Math.min(one * 0.85, 1.3);
-        for (const c of L.chunks) {
-          if (hits(c.box, q, 2)) {
-            const path = areaPath(c);
-            ctx.fill(path, 'evenodd');
-            if (one < 3.5) ctx.stroke(path);
+    if (M.minimap) {
+      paintMinimapLayers(ctx, M.minimap, q, one, mmPal, isSat, null);
+    } else if (G) {
+      for (const L of G.layers) {
+        if (L.kind >= GM_KIND.building) {
+          if (L.kind !== GM_KIND.building) continue;
+          ctx.fillStyle = PAL.block;
+          ctx.strokeStyle = PAL.blockEdge;
+          ctx.lineWidth = Math.min(one * 0.85, 1.3);
+          for (const c of L.chunks) {
+            if (hits(c.box, q, 2)) {
+              const path = areaPath(c);
+              ctx.fill(path, 'evenodd');
+              if (one < 3.5) ctx.stroke(path);
+            }
           }
+          continue;
         }
-        continue;
+        ctx.fillStyle = L.kind < GM_KIND.land
+          ? (PAL.depth[L.kind - GM_KIND.depth] || PAL.deep)
+          : ({ [GM_KIND.land]: PAL.land, [GM_KIND.sand]: PAL.sand, [GM_KIND.wild]: PAL.wild, [GM_KIND.park]: PAL.park }[L.kind] || PAL.land);
+        for (const c of L.chunks) {
+          if (hits(c.box, q, PAD)) ctx.fill(areaPath(c), 'evenodd');
+        }
       }
-      ctx.fillStyle = L.kind < GM_KIND.land
-        ? (PAL.depth[L.kind - GM_KIND.depth] || PAL.deep)
-        : ({ [GM_KIND.land]: PAL.land, [GM_KIND.sand]: PAL.sand, [GM_KIND.wild]: PAL.wild, [GM_KIND.park]: PAL.park }[L.kind] || PAL.land);
-      for (const c of L.chunks) {
-        if (hits(c.box, q, PAD)) ctx.fill(areaPath(c), 'evenodd');
-      }
-    }
 
-    const shown = ROAD_ORDER.filter(k => one <= RS[k].far && G.roads[k]?.length);
-    for (const pass of ['edge', 'fill']) {
-      for (const k of shown) {
-        const st = PAL.roads ? { ...RS[k], ...PAL.roads[k] } : RS[k];
-        if (pass === 'edge' && !st.edge) continue;
-        const wFill = Math.max(st.w, st.px * one);
-        const wEdge = wFill + Math.max(2.2, 1.35 * one);
-        ctx.lineWidth = pass === 'edge' ? wEdge : wFill;
-        ctx.strokeStyle = pass === 'edge' ? st.edge : st.fill;
-        ctx.setLineDash(st.dash && pass === 'fill' ? st.dash.map(v => v * Math.max(one, 1)) : []);
-        ctx.lineCap = st.dash ? 'butt' : 'round';
-        for (const s of G.roads[k]) {
-          if (hits(s.box, q, 24)) ctx.stroke(roadPath(s));
+      const shown = ROAD_ORDER.filter(k => one <= RS[k].far && G.roads[k]?.length);
+      for (const pass of ['edge', 'fill']) {
+        for (const k of shown) {
+          const st = PAL.roads ? { ...RS[k], ...PAL.roads[k] } : RS[k];
+          if (pass === 'edge' && !st.edge) continue;
+          const wFill = Math.max(st.w, st.px * one);
+          const wEdge = wFill + Math.max(2.2, 1.35 * one);
+          ctx.lineWidth = pass === 'edge' ? wEdge : wFill;
+          ctx.strokeStyle = pass === 'edge' ? st.edge : st.fill;
+          ctx.setLineDash(st.dash && pass === 'fill' ? st.dash.map(v => v * Math.max(one, 1)) : []);
+          ctx.lineCap = st.dash ? 'butt' : 'round';
+          for (const s of G.roads[k]) {
+            if (hits(s.box, q, 24)) ctx.stroke(roadPath(s));
+          }
         }
       }
     }
@@ -1913,7 +2268,9 @@ window.LeonidaMap = (() => {
             <button class="btn" id="map-route" title="Tracer un itinéraire optimisé sur les 10 prochains points (R)">${M.route.length ? '✕ Tournée (' + M.route.length + ')' : '🧭 Tournée (10)'}</button>
             <button class="btn ${M.showHeatmap ? 'btn-primary' : ''}" id="map-heatmap" title="Afficher les zones les plus denses en objectifs non faits">🔥 Zones</button>
             <button class="btn ${M.rulerMode ? 'btn-primary' : ''}" id="map-ruler" title="Mesurer la distance & temps voiture/hélico entre 2 points (M)">📏 Mesurer</button>
-            <button class="btn" id="map-theme" title="Changer le style de carte (Sombre / Satellite / Clair)">${M.theme === 'dark' ? '🌍 Satellite' : (M.theme === 'satellite' ? '☀️ Clair' : '🌙 Sombre')}</button>
+            <button class="btn ${M.theme === 'ps5' || M.theme === 'light' ? 'btn-primary' : ''}" data-mtheme="ps5" title="Carte officielle style Menu Pause PS5 (0,25 m)">🎮 PS5</button>
+            <button class="btn ${M.theme === 'dark' ? 'btn-primary' : ''}" data-mtheme="dark" title="Carte PS5 mode Nuit (contraste fort)">🌙 Nuit</button>
+            <button class="btn ${M.theme === 'satellite' ? 'btn-primary' : ''}" data-mtheme="satellite" title="Relief Satellite + Routes & Bâtiments PS5">🌍 Satellite</button>
             <button class="btn" id="map-labels" title="Afficher / masquer les villes">🏷️ Villes</button>
             <button class="btn" id="map-fs" title="Plein écran">${M.fullscreen ? '✕ Quitter plein écran' : '⛶ Plein écran'}</button>
             <a class="btn" href="https://mapgenie.io/grand-theft-auto-6/maps/leonida" target="_blank" rel="noopener" style="text-decoration:none;">↗ MapGenie</a>
@@ -1983,14 +2340,16 @@ window.LeonidaMap = (() => {
         scheduleDraw();
       };
     }
-    document.getElementById('map-theme').onclick = (e) => {
-      const order = ['dark', 'satellite', 'light'];
-      M.theme = order[(order.indexOf(M.theme) + 1) % order.length];
-      try { localStorage.setItem(THEME_KEY, M.theme); } catch (_) {}
-      e.target.textContent = M.theme === 'dark' ? '🌍 Satellite' : (M.theme === 'satellite' ? '☀️ Clair' : '🌙 Sombre');
-      M.lastCamKey = '';
-      scheduleDraw();
-    };
+    hostEl.querySelectorAll('[data-mtheme]').forEach(btn => {
+      btn.onclick = () => {
+        M.theme = btn.dataset.mtheme;
+        try { localStorage.setItem(THEME_KEY, M.theme); } catch (_) {}
+        hostEl.querySelectorAll('[data-mtheme]').forEach(b => b.classList.toggle('btn-primary', b.dataset.mtheme === M.theme));
+        M.lastCamKey = '';
+        scheduleDraw();
+        if (M.selectedPin) renderPopup();
+      };
+    });
     const hideAllBtn = document.getElementById('map-hide-all');
     if (hideAllBtn) hideAllBtn.onclick = () => { M.enabled.clear(); M.selectedPin = null; renderPopup(); renderSidebar(); scheduleDraw(); };
     const trkBtn = document.getElementById('map-open-tracker');
@@ -2175,9 +2534,13 @@ window.LeonidaMap = (() => {
   }
   window.addEventListener('leonida:settings-changed', (e) => {
     const c = e.detail || {};
-    if (c.mapTheme && M.theme !== c.mapTheme) M.theme = c.mapTheme;
+    if (c.mapTheme && M.theme !== c.mapTheme) {
+      M.theme = c.mapTheme;
+      M.lastCamKey = '';
+      document.querySelectorAll('[data-mtheme]').forEach(b => b.classList.toggle('btn-primary', b.dataset.mtheme === M.theme));
+    }
     if (typeof c.mapHideDone === 'boolean') M.hideChecked = c.mapHideDone;
-    if (typeof c.mapShowLabels === 'boolean') M.showLabels = c.mapShowLabels;
+    if (typeof c.mapShowLabels === 'boolean') { M.showLabels = c.mapShowLabels; M.lastCamKey = ''; }
     scheduleDraw();
   });
 

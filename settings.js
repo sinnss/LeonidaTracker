@@ -60,7 +60,7 @@ window.LeonidaSettings = (() => {
     showFloatCoachBtn: true,
 
     // Carte de Leonida
-    mapTheme: 'dark',         // 'dark' | 'light'
+    mapTheme: 'ps5',          // 'ps5' | 'dark' | 'satellite'
     mapHideDone: true,
     mapShowLabels: true,
     mapPinSize: 'normal',     // 'small' | 'normal' | 'large'
@@ -311,8 +311,9 @@ window.LeonidaSettings = (() => {
               <div class="set-desc">Thème sombre néon ou thème clair haute lisibilité.</div>
             </div>
             <select id="set-mapTheme" class="set-ctl">
-              <option value="dark" ${cfg.mapTheme === 'dark' ? 'selected' : ''}>Sombre (Néon Vice City)</option>
-              <option value="light" ${cfg.mapTheme === 'light' ? 'selected' : ''}>Clair (Carte papier)</option>
+              <option value="ps5" ${(cfg.mapTheme === 'ps5' || cfg.mapTheme === 'light') ? 'selected' : ''}>🎮 PS5 Pause (Officiel 0,25 m)</option>
+              <option value="dark" ${cfg.mapTheme === 'dark' ? 'selected' : ''}>🌙 PS5 Nuit (Haute lisibilité)</option>
+              <option value="satellite" ${cfg.mapTheme === 'satellite' ? 'selected' : ''}>🌍 Satellite + Routes PS5</option>
             </select>
           </div>
 

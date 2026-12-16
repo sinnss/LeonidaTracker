@@ -2447,6 +2447,9 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
         if parsed.path == '/map/land.webp':
             self._send_file(MAP_DIR / 'land.webp', 'image/webp', cache_max_age=86400)
             return
+        if parsed.path == '/map/minimap.bin.gz':
+            self._send_file(MAP_DIR / 'minimap.bin.gz', 'application/octet-stream', cache_max_age=86400)
+            return
         if parsed.path == '/map/gamemap.bin.gz':
             self._send_file(MAP_DIR / 'gamemap.bin.gz', 'application/octet-stream', cache_max_age=86400)
             return
