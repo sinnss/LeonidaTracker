@@ -2325,6 +2325,283 @@ def compare_reports(rep_a: dict, rep_b: dict) -> dict:
     }
 
 
+_PLACES_CACHE = None
+def _load_places_cached():
+    global _PLACES_CACHE
+    if _PLACES_CACHE is None:
+        try:
+            _PLACES_CACHE = json.loads((MAP_DIR / 'places.json').read_text(encoding='utf-8'))
+        except Exception:
+            _PLACES_CACHE = {}
+    return _PLACES_CACHE
+
+
+def build_timeline_payload():
+    """Chronological Platinum & 100% timeline built from all unique decrypted PS5 saves."""
+    saves = discover_saves()
+    if not saves:
+        return {'entries': [], 'summary': {}}
+    saves_asc = list(reversed(saves))
+    entries = []
+    prev_aw = None
+    prev_pct = None
+    prev_ch = None
+    prev_st = None
+    total_unlocked_tracked = 0
+
+    for s in saves_asc:
+        p = Path(s['id'])
+        try:
+            raw = p.read_bytes()
+            ck = checklist.read(raw, items=False)
+            pct = round(float(ck.get('overall', {}).get('stored') or 0.0), 2)
+            ck_map = {ln['key']: ln for ln in (ck.get('lines') or [])}
+            ch_val = int((ck_map.get('challenges') or {}).get('value') or 0)
+            st_val = int((ck_map.get('stunts') or {}).get('value') or 0)
+            gn_val = int((ck_map.get('gangs') or {}).get('value') or 0)
+            aw = challenges.read_awards(raw)
+            aw_list = aw.get('awards') or []
+            aw_done = int(aw.get('done') or 0)
+            cur_aw = [bool(a.get('done')) for a in aw_list]
+        except Exception:
+            continue
+
+        unlocked_now = []
+        if prev_aw is not None and len(cur_aw) == 54 and len(prev_aw) == 54:
+            for i in range(54):
+                if cur_aw[i] and not prev_aw[i]:
+                    t_obj = trophydata.TROPHIES[i + 1]
+                    unlocked_now.append({
+                        'id': t_obj.id,
+                        'name': t_obj.name,
+                        'grade': t_obj.grade,
+                    })
+                    total_unlocked_tracked += 1
+
+        delta_pct = round(pct - prev_pct, 2) if prev_pct is not None else 0.0
+        delta_ch = (ch_val - prev_ch) if prev_ch is not None else 0
+        delta_st = (st_val - prev_st) if prev_st is not None else 0
+
+        entries.append({
+            'index': s['index'],
+            'statusTag': s.get('statusTag') or ('NEW' if s['index'] == 0 else 'ANCIEN'),
+            'date': s.get('savedAtLocal') or s.get('mtimeIso') or '',
+            'subtitle': s.get('subtitle') or s.get('slot'),
+            'overall': pct,
+            'deltaPct': delta_pct,
+            'awardsDone': aw_done,
+            'awardsTotal': 54,
+            'challenges': ch_val,
+            'deltaChallenges': delta_ch,
+            'stunts': st_val,
+            'deltaStunts': delta_st,
+            'gangs': gn_val,
+            'newTrophies': unlocked_now,
+        })
+        prev_aw = cur_aw
+        prev_pct = pct
+        prev_ch = ch_val
+        prev_st = st_val
+
+    pos_deltas = [e['deltaPct'] for e in entries[1:] if e['deltaPct'] > 0]
+    avg_pct = round(sum(pos_deltas) / len(pos_deltas), 2) if pos_deltas else 0.0
+    cur_pct = entries[-1]['overall'] if entries else 0.0
+    cur_aw_n = entries[-1]['awardsDone'] if entries else 0
+    rem_pct = round(max(0.0, 100.0 - cur_pct), 2)
+    est_sessions = int(round(rem_pct / avg_pct)) if avg_pct >= 0.05 else None
+
+    return {
+        'entries': list(reversed(entries)),  # newest first for timeline reading
+        'summary': {
+            'totalSaves': len(entries),
+            'currentOverall': cur_pct,
+            'remainingOverall': rem_pct,
+            'currentTrophies': cur_aw_n,
+            'remainingTrophies': max(0, 54 - cur_aw_n),
+            'totalGainTracked': round(cur_pct - entries[0]['overall'], 2) if len(entries) >= 2 else 0.0,
+            'avgGainPerSession': avg_pct,
+            'trophiesTrackedUnlocked': total_unlocked_tracked,
+            'estSessionsTo100': est_sessions,
+        },
+    }
+
+
+def build_friend_card(report, pseudo=''):
+    """Generate a compact, 100% privacy-free friend duel profile (zero PSN, zero IP, zero save data)."""
+    meta = report.get('meta') or {}
+    trs = (report.get('trophies') or {}).get('trophies') or []
+    unlocked_ids = [t['id'] for t in trs if t.get('state') == 'done']
+    ck_lines = (report.get('checklist') or {}).get('lines') or []
+    ck_summary = {}
+    for ln in ck_lines:
+        ck_summary[ln['key']] = {
+            'labelFr': ln.get('labelFr') or ln.get('label'),
+            'value': ln.get('value'),
+            'of': ln.get('of'),
+            'percent': round(float(ln.get('percent') or 0.0), 1),
+            'done': bool(ln.get('done')),
+            'weight': ln.get('weight'),
+        }
+    return {
+        'schema': 'leonida-friend/1',
+        'pseudo': (str(pseudo or '').strip()[:24]) or 'Joueur Leonida',
+        'exportedAt': datetime.now().strftime('%d/%m/%Y %H:%M'),
+        'overall': round(float(meta.get('overallStored') or 0.0), 2),
+        'completeLines': int(meta.get('completeLines') or 0),
+        'totalLines': int(meta.get('totalLines') or 35),
+        'trophiesDone': len(unlocked_ids),
+        'trophiesTotal': len(trs) or 55,
+        'trophiesUnlocked': unlocked_ids,
+        'challengesDone': int(((report.get('challenges') or {}).get('done')) or 0),
+        'stuntsDone': int(((report.get('stunts') or {}).get('uniqueTotal')) or 0),
+        'gangsCleared': int((((report.get('gangs') or {}).get('checklist')) or {}).get('value') or 0),
+        'fogPercent': float((((report.get('world') or {}).get('fog')) or {}).get('percent') or 0.0),
+        'totalMoney': int(meta.get('totalMoney') or 0),
+        'checklist': ck_summary,
+    }
+
+
+def build_session_plan(report, minutes=60):
+    """Build a personalized 30 / 60 / 120 min GTA VI Platinum & 100% session checklist."""
+    budget = max(15, min(180, int(minutes or 60)))
+    tasks = []
+    used = 0
+
+    def _add(kind, icon, title, subtitle, est_min, reward, map_cat=None, tab=None, map_xy=None):
+        nonlocal used
+        if used + est_min > budget + 8 and len(tasks) >= 3:
+            return False
+        tasks.append({
+            'id': f'step-{len(tasks)+1}',
+            'kind': kind,
+            'icon': icon,
+            'title': title,
+            'subtitle': subtitle,
+            'minutes': est_min,
+            'reward': reward,
+            'mapCat': map_cat,
+            'tab': tab,
+            'mapXY': map_xy,
+        })
+        used += est_min
+        return True
+
+    # 1. Quickest unobtained trophies first (high motivation!)
+    quick_trs = (report.get('trophies') or {}).get('quickNext') or []
+    max_tr = 2 if budget <= 35 else (3 if budget <= 70 else 4)
+    for qn in quick_trs[:max_tr]:
+        tag = qn.get('speedTag') or ''
+        est = 5 if '30 s' in tag or '1 min' in tag else (10 if 'Plus qu’1' in tag or '2 min' in tag or '3 min' in tag else 15)
+        _add(
+            'trophy', '🏆',
+            f"Débloquer le trophée « {qn.get('name')} »",
+            qn.get('reason') or '',
+            est,
+            f"Trophée ({qn.get('speedTag') or 'Platine'})",
+            map_cat=qn.get('mapCat'),
+            tab=qn.get('tabLink') or 'trophies',
+        )
+
+    # 2. Nearest unfinished objectives right around Jason/Lucia's live PS5 position!
+    ppos = report.get('playerPosition') or {}
+    if isinstance(ppos.get('x'), (int, float)) and isinstance(ppos.get('y'), (int, float)):
+        px, py = float(ppos['x']), float(ppos['y'])
+        places = _load_places_cached()
+        pts_map = places.get('pts') or {}
+        ms = report.get('mapSync') or {}
+        by_key = ms.get('_byKey') or {}
+        nearby = []
+        scan_cats = [
+            ('operations', 'Opération de gang', 10, '🔫'),
+            ('big-banks', 'Grande banque (coffre-fort)', 10, '🏦'),
+            ('banks', 'Banque à braquer', 7, '🏦'),
+            ('stunt-jumps', 'Saut unique', 4, '🚀'),
+            ('hoops', 'Panier de basket', 3, '🏀'),
+            ('meditations', 'Spot de méditation', 4, '🧘'),
+            ('cards', 'Carte à collectionner', 3, '🃏'),
+        ]
+        for cid, clbl, cmin, cico in scan_cats:
+            cdata = pts_map.get(cid) or {}
+            coords = cdata.get('p') or []
+            titles = cdata.get('t') or {}
+            kmap = cdata.get('k') or {}
+            tbl = ms.get(cid) or {}
+            bkt = by_key.get(cid) or {}
+            n = len(coords) // 3
+            for i in range(n):
+                x, y = coords[i * 3], coords[i * 3 + 1]
+                d = ((x - px) ** 2 + (y - py) ** 2) ** 0.5
+                if d > 1800:
+                    continue
+                t_raw = titles.get(str(i)) or f'{clbl} #{i + 1}'
+                # Check if already done in save
+                done = False
+                kv = kmap.get(str(i))
+                if kv is not None and (bkt.get(str(kv).lower()) or {}).get('status') == 'done':
+                    done = True
+                elif tbl:
+                    nk = ' '.join(str(t_raw).lower().replace('’', "'").split())
+                    if (tbl.get(nk) or {}).get('status') == 'done':
+                        done = True
+                if done:
+                    continue
+                nearby.append((d, cid, cico, clbl, t_raw, cmin, x, y))
+        nearby.sort(key=lambda z: z[0])
+        seen_near_cats = {}
+        max_near = 2 if budget <= 35 else (3 if budget <= 70 else 5)
+        added_near = 0
+        for d, cid, cico, clbl, t_raw, cmin, x, y in nearby:
+            if seen_near_cats.get(cid, 0) >= 2:
+                continue
+            dist_s = f'{int(round(d))} m' if d < 1000 else f'{d/1000:.1f} km'.replace('.', ',')
+            if _add(
+                'nearby', cico,
+                f"{t_raw} (à {dist_s} de toi)",
+                f"{clbl} non validé juste autour de ta position ({ppos.get('area') or 'Leonida'})",
+                cmin,
+                f"Proche ({dist_s})",
+                map_cat=cid,
+                map_xy={'x': x, 'y': y},
+            ):
+                seen_near_cats[cid] = seen_near_cats.get(cid, 0) + 1
+                added_near += 1
+                if added_near >= max_near:
+                    break
+
+    # 3. Highest remaining % weight checklist lines!
+    ck_lines = (report.get('checklist') or {}).get('lines') or []
+    rem_lines = [
+        l for l in ck_lines
+        if not l.get('done') and l.get('key') not in ('story',)
+    ]
+    rem_lines.sort(key=lambda l: float(l.get('weight') or 1) * (1.0 - min(100.0, float(l.get('percent') or 0)) / 100.0), reverse=True)
+    for ln in rem_lines[:4]:
+        if used >= budget:
+            break
+        left_val = ''
+        if ln.get('of') is not None and ln.get('value') is not None:
+            left_n = max(0, int(ln['of']) - int(ln['value']))
+            left_val = f"Reste {left_n} (actuellement {ln['value']}/{ln['of']})"
+        gain = round(float(ln.get('weight') or 1) * (1.0 - min(100.0, float(ln.get('percent') or 0)) / 100.0), 2)
+        est = 15 if budget <= 60 else 20
+        _add(
+            'percent', '📈',
+            f"Avancer : {ln.get('labelFr')}",
+            left_val or f"Progression actuelle : {round(float(ln.get('percent') or 0), 1)} %",
+            est,
+            f"Jusqu’à +{str(gain).replace('.', ',')} % au 100 %",
+            map_cat=ln.get('mapCat'),
+            tab='checklist',
+        )
+
+    return {
+        'minutesRequested': budget,
+        'minutesPlanned': used,
+        'playerArea': ppos.get('area'),
+        'tasks': tasks,
+    }
+
+
 def _ensure_firewall_script() -> Path:
     ps1_path = LEONIDA_HOME / 'setup-pare-feu.ps1'
     if ps1_path.is_file():
@@ -2444,6 +2721,9 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
         if parsed.path == '/world.js':
             self._send_file(TRACKER_DIR / 'world.js', 'application/javascript; charset=utf-8', allow_gzip=True)
             return
+        if parsed.path == '/v3features.js':
+            self._send_file(TRACKER_DIR / 'v3features.js', 'application/javascript; charset=utf-8', allow_gzip=True)
+            return
         if parsed.path == '/map/land.webp':
             self._send_file(MAP_DIR / 'land.webp', 'image/webp', cache_max_age=86400)
             return
@@ -2501,6 +2781,33 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             return
         if parsed.path == '/api/history':
             self._send_json(200, get_history_payload())
+            return
+        if parsed.path == '/api/timeline':
+            self._send_json(200, build_timeline_payload())
+            return
+        if parsed.path == '/api/friend-card':
+            qs = urllib.parse.parse_qs(parsed.query)
+            idx = int((qs.get('index') or ['0'])[0])
+            pseudo = (qs.get('name') or [''])[0]
+            saves = discover_saves()
+            if not saves:
+                self._send_json(404, {'error': 'Aucune sauvegarde disponible.'})
+                return
+            idx = max(0, min(len(saves) - 1, idx))
+            rep = build_report(Path(saves[idx]['id']), saves[idx])
+            self._send_json(200, build_friend_card(rep, pseudo))
+            return
+        if parsed.path == '/api/session-plan':
+            qs = urllib.parse.parse_qs(parsed.query)
+            idx = int((qs.get('index') or ['0'])[0])
+            mins = int((qs.get('minutes') or ['60'])[0])
+            saves = discover_saves()
+            if not saves:
+                self._send_json(404, {'error': 'Aucune sauvegarde disponible.'})
+                return
+            idx = max(0, min(len(saves) - 1, idx))
+            rep = build_report(Path(saves[idx]['id']), saves[idx])
+            self._send_json(200, build_session_plan(rep, mins))
             return
         if parsed.path == '/api/ps5/status':
             qs = urllib.parse.parse_qs(parsed.query)

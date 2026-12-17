@@ -210,6 +210,9 @@ window.LeonidaMap = (() => {
     routeDistM: 0,
     customPin: null,   // right-click personal waypoint {x, y}
     showHeatmap: false, // hot-zone density overlay for unfinished objectives
+    radiusFilter: 0,    // 0 = all | 500 | 1000 | 2000 metres around player
+    clusterMode: true,  // smart pin clustering when zoomed out
+    visibleClusters: [],
     rulerMode: false,   // M key: click 2 points to measure distance & travel time
     rulerPts: [],       // [{x, y}, {x, y}]
     cx: -3400,
@@ -1059,13 +1062,43 @@ window.LeonidaMap = (() => {
       ctx.restore();
     }
 
-    // Pins (pre-indexed -> 120 FPS even with 4,000+ pins!)
+    // Around-Me Radar Ring (500 m / 1 km / 2 km around Jason/Lucia!)
+    const hasRadar = Boolean(M.radiusFilter > 0 && M.playerPos && Number.isFinite(M.playerPos.x));
+    if (hasRadar) {
+      const [px, py] = worldToScreen(M.playerPos.x, M.playerPos.y);
+      const radPx = M.radiusFilter / M.mpp;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(px, py, radPx, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(56, 232, 255, 0.08)';
+      ctx.fill();
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([8, 6]);
+      ctx.strokeStyle = 'rgba(56, 232, 255, 0.85)';
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const rTxt = M.radiusFilter >= 1000 ? `📍 Rayon ${(M.radiusFilter / 1000)} km` : `📍 Rayon ${M.radiusFilter} m`;
+      ctx.font = '800 11.5px Segoe UI, sans-serif';
+      const tw = ctx.measureText(rTxt).width + 14;
+      ctx.fillStyle = 'rgba(9, 11, 18, 0.88)';
+      ctx.fillRect(px - tw / 2, py - radPx - 22, tw, 18);
+      ctx.fillStyle = '#38e8ff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(rTxt, px, py - radPx - 13);
+      ctx.restore();
+    }
+
+    // Pins + Smart Clustering (pre-indexed -> 120 FPS even with 4,000+ pins!)
     M.visiblePins = [];
+    M.visibleClusters = [];
     M.saveDoneActiveCount = 0;
     const pinScale = window.LeonidaSettings ? ({ small: 0.78, normal: 1, large: 1.32 }[window.LeonidaSettings.get('mapPinSize')] || 1) : 1;
     const radius = (one < 2 ? 7.5 : (one < 8 ? 6.2 : 5.0)) * pinScale;
     const halfW = w / 2, halfH = h / 2, invMpp = 1 / M.mpp;
     const filterMode = M.hideChecked ? 'todo' : M.statusFilter;
+    const useClusters = Boolean(M.clusterMode && one > 6.5);
+    const rawDrawList = [];
 
     for (const catId of M.enabled) {
       const arr = M.pinCache[catId];
@@ -1080,45 +1113,101 @@ window.LeonidaMap = (() => {
         if (filterMode === 'todo' && isDone) continue;
         if (filterMode === 'done' && !isDone) continue;
         if (!pinMatchesCardFilter(p)) continue;
+        if (hasRadar && Math.hypot(p.x - M.playerPos.x, p.y - M.playerPos.y) > M.radiusFilter) continue;
 
         const sx = halfW + (p.x - M.cx) * invMpp;
         const sy = halfH - (p.y - M.cy) * invMpp;
         if (sx < -16 || sx > w + 16 || sy < -16 || sy > h + 16) continue;
 
-        const isSel = M.selectedPin && M.selectedPin.key === p.key;
-        const isHov = M.hoveredPin && M.hoveredPin.key === p.key;
-        const r = isSel ? radius + 3.4 : (isHov ? radius + 2.2 : (isDone ? radius * 1.05 : radius));
+        rawDrawList.push({ p, sx, sy, manualDone, isDone });
+      }
+    }
+
+    const drawSinglePin = ({ p, sx, sy, manualDone, isDone }) => {
+      const isSel = M.selectedPin && M.selectedPin.key === p.key;
+      const isHov = M.hoveredPin && M.hoveredPin.key === p.key;
+      const r = isSel ? radius + 3.4 : (isHov ? radius + 2.2 : (isDone ? radius * 1.05 : radius));
+
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fillStyle = isDone ? '#16a34a' : (p.savePartial ? '#f59e0b' : p.color);
+      ctx.fill();
+      ctx.lineWidth = isSel ? 2.8 : 1.7;
+      ctx.strokeStyle = isSel ? '#ffffff' : (isDone ? '#dcfce7' : (p.savePartial ? '#fef08a' : '#090b12'));
+      ctx.stroke();
+
+      if (isDone && r >= 4.2) {
+        ctx.beginPath();
+        ctx.moveTo(sx - r * 0.42, sy + r * 0.04);
+        ctx.lineTo(sx - r * 0.10, sy + r * 0.36);
+        ctx.lineTo(sx + r * 0.44, sy - r * 0.30);
+        ctx.lineWidth = Math.max(1.5, r * 0.28);
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      }
+
+      M.visiblePins.push({
+        key: p.key,
+        catId: p.catId,
+        catName: p.catName,
+        color: p.color,
+        title: p.title,
+        x: p.x, y: p.y, z: p.z, sx, sy, r,
+        checked: manualDone,
+        saveInfo: p.saveInfo,
+      });
+    };
+
+    if (useClusters && rawDrawList.length > 50) {
+      const cellPx = 38;
+      const grid = new Map();
+      for (let i = 0; i < rawDrawList.length; i++) {
+        const item = rawDrawList[i];
+        const gk = Math.floor(item.sx / cellPx) * 4096 + Math.floor(item.sy / cellPx);
+        let b = grid.get(gk);
+        if (!b) grid.set(gk, b = []);
+        b.push(item);
+      }
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const bucket of grid.values()) {
+        if (bucket.length < 3) {
+          for (const item of bucket) drawSinglePin(item);
+          continue;
+        }
+        let sumSx = 0, sumSy = 0, sumX = 0, sumY = 0, doneC = 0;
+        for (const item of bucket) {
+          sumSx += item.sx; sumSy += item.sy;
+          sumX += item.p.x; sumY += item.p.y;
+          if (item.isDone) doneC++;
+        }
+        const n = bucket.length;
+        const csx = sumSx / n, csy = sumSy / n;
+        const cwx = sumX / n, cwy = sumY / n;
+        const cr = Math.min(20, 10.5 + Math.log2(n) * 2.2);
+        const allDone = doneC === n;
 
         ctx.beginPath();
-        ctx.arc(sx, sy, r, 0, Math.PI * 2);
-        ctx.fillStyle = isDone ? '#16a34a' : (p.savePartial ? '#f59e0b' : p.color);
+        ctx.arc(csx, csy, cr + 3, 0, Math.PI * 2);
+        ctx.fillStyle = allDone ? 'rgba(34, 197, 94, 0.25)' : 'rgba(255, 95, 135, 0.28)';
         ctx.fill();
-        ctx.lineWidth = isSel ? 2.8 : 1.7;
-        ctx.strokeStyle = isSel ? '#ffffff' : (isDone ? '#dcfce7' : (p.savePartial ? '#fef08a' : '#090b12'));
+
+        ctx.beginPath();
+        ctx.arc(csx, csy, cr, 0, Math.PI * 2);
+        ctx.fillStyle = allDone ? '#16a34a' : (n >= 20 ? '#ff5f87' : '#0891b2');
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
         ctx.stroke();
 
-        // Crisp white checkmark ✓ on every completed pin!
-        if (isDone && r >= 4.2) {
-          ctx.beginPath();
-          ctx.moveTo(sx - r * 0.42, sy + r * 0.04);
-          ctx.lineTo(sx - r * 0.10, sy + r * 0.36);
-          ctx.lineTo(sx + r * 0.44, sy - r * 0.30);
-          ctx.lineWidth = Math.max(1.5, r * 0.28);
-          ctx.strokeStyle = '#ffffff';
-          ctx.stroke();
-        }
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 11px Segoe UI, sans-serif';
+        ctx.fillText(String(n), csx, csy + 0.5);
 
-        M.visiblePins.push({
-          key: p.key,
-          catId: p.catId,
-          catName: p.catName,
-          color: p.color,
-          title: p.title,
-          x: p.x, y: p.y, z: p.z, sx, sy, r,
-          checked: manualDone,
-          saveInfo: p.saveInfo,
-        });
+        M.visibleClusters.push({ sx: csx, sy: csy, r: cr + 3, wx: cwx, wy: cwy, count: n });
       }
+    } else {
+      for (let i = 0; i < rawDrawList.length; i++) drawSinglePin(rawDrawList[i]);
     }
 
     // Multi-stop optimized tour route (① -> ② -> ... -> ⑩)
@@ -2269,8 +2358,9 @@ window.LeonidaMap = (() => {
             <button class="btn" id="map-zoom-in" title="Zoomer (+)">＋</button>
             <button class="btn" id="map-zoom-out" title="Dézoomer (-)">－</button>
             <button class="btn" id="map-fit" title="Vue complète (0)">🗺️ Tout voir</button>
-            ${M.playerPos ? '<button class="btn btn-primary" id="map-me" title="Centrer sur ma position">📍 Ma position</button><button class="btn" id="map-nearest" title="Trouver le point non fait le plus proche (N)">🎯 Plus proche</button>' : ''}
+            ${M.playerPos ? `<button class="btn btn-primary" id="map-me" title="Centrer sur ma position">📍 Ma position</button><button class="btn" id="map-nearest" title="Trouver le point non fait le plus proche (N)">🎯 Plus proche</button><select id="map-radius-select" title="Filtrer les points autour de ta position" style="padding:5px 7px;font-size:11.5px;border-radius:8px;background:var(--bg);color:var(--text);border:1px solid ${M.radiusFilter ? 'var(--cyan)' : 'var(--border)'};"><option value="0" ${M.radiusFilter===0?'selected':''}>📍 Rayon : Tout</option><option value="500" ${M.radiusFilter===500?'selected':''}>📍 < 500 m</option><option value="1000" ${M.radiusFilter===1000?'selected':''}>📍 < 1 km</option><option value="2000" ${M.radiusFilter===2000?'selected':''}>📍 < 2 km</option></select>` : ''}
             <button class="btn" id="map-route" title="Tracer un itinéraire optimisé sur les 10 prochains points (R)">${M.route.length ? '✕ Tournée (' + M.route.length + ')' : '🧭 Tournée (10)'}</button>
+            <button class="btn ${M.clusterMode ? 'btn-primary' : ''}" id="map-cluster" title="Regrouper automatiquement les points en bulles chiffrées au dézoom">🔵 Clusters</button>
             <button class="btn ${M.showHeatmap ? 'btn-primary' : ''}" id="map-heatmap" title="Afficher les zones les plus denses en objectifs non faits">🔥 Zones</button>
             <button class="btn ${M.rulerMode ? 'btn-primary' : ''}" id="map-ruler" title="Mesurer la distance & temps voiture/hélico entre 2 points (M)">📏 Mesurer</button>
             <button class="btn ${M.theme === 'ps5' || M.theme === 'light' ? 'btn-primary' : ''}" data-mtheme="ps5" title="Carte officielle style Menu Pause PS5 (0,25 m)">🎮 PS5</button>
@@ -2310,6 +2400,26 @@ window.LeonidaMap = (() => {
     if (nearBtn) nearBtn.onclick = () => { clearRoute(); focusNearestUnfinished(); };
     const routeBtn = document.getElementById('map-route');
     if (routeBtn) routeBtn.onclick = () => { if (M.route.length) clearRoute(); else buildOptimizedRoute(Number(window.LeonidaSettings?.get('mapTourStops') || 10), true); };
+    const radSel = document.getElementById('map-radius-select');
+    if (radSel) {
+      radSel.onchange = (e) => {
+        M.radiusFilter = Number(e.target.value || 0);
+        radSel.style.borderColor = M.radiusFilter ? 'var(--cyan)' : 'var(--border)';
+        if (M.radiusFilter > 0 && M.playerPos && Number.isFinite(M.playerPos.x)) {
+          M.cx = M.playerPos.x;
+          M.cy = M.playerPos.y;
+          M.mpp = Math.max(1.2, (M.radiusFilter * 2.5) / Math.min(M.canvas?.clientWidth || 800, M.canvas?.clientHeight || 640));
+          window.GTA6Tools?.toast?.(`📍 Radar actif : objectifs dans un rayon de ${M.radiusFilter >= 1000 ? (M.radiusFilter / 1000) + ' km' : M.radiusFilter + ' m'}`);
+        }
+        scheduleDraw();
+      };
+    }
+    const clBtn = document.getElementById('map-cluster');
+    if (clBtn) clBtn.onclick = () => {
+      M.clusterMode = !M.clusterMode;
+      clBtn.classList.toggle('btn-primary', M.clusterMode);
+      scheduleDraw();
+    };
     const heatBtn = document.getElementById('map-heatmap');
     if (heatBtn) heatBtn.onclick = () => {
       M.showHeatmap = !M.showHeatmap;
@@ -2453,12 +2563,22 @@ window.LeonidaMap = (() => {
       }
       const [wx, wy] = screenToWorld(mx, my);
       const coordEl = document.getElementById('map-coords');
-      const hit = findPinAt(mx, my);
-      M.canvas.style.cursor = hit ? 'pointer' : 'grab';
+      const findClusterAt = (x, y) => {
+        for (let i = M.visibleClusters.length - 1; i >= 0; i--) {
+          const cl = M.visibleClusters[i];
+          if (Math.hypot(cl.sx - x, cl.sy - y) <= cl.r + 3) return cl;
+        }
+        return null;
+      };
+      const hitCl = findClusterAt(mx, my);
+      const hit = hitCl ? null : findPinAt(mx, my);
+      M.canvas.style.cursor = (hit || hitCl) ? 'pointer' : 'grab';
       if (coordEl) {
-        coordEl.textContent = hit
-          ? `${hit.catName} : ${hit.title} (X ${Math.round(hit.x)}, Y ${Math.round(hit.y)})`
-          : `Curseur : X ${Math.round(wx)}, Y ${Math.round(wy)}`;
+        coordEl.textContent = hitCl
+          ? `🔵 Cluster : ${hitCl.count} points groupés — clique pour zoomer`
+          : (hit
+              ? `${hit.catName} : ${hit.title} (X ${Math.round(hit.x)}, Y ${Math.round(hit.y)})`
+              : `Curseur : X ${Math.round(wx)}, Y ${Math.round(wy)}`);
       }
       if ((hit?.key || null) !== (M.hoveredPin?.key || null)) {
         M.hoveredPin = hit;
@@ -2478,6 +2598,16 @@ window.LeonidaMap = (() => {
           else M.rulerPts.push({ x: wx, y: wy });
           scheduleDraw();
           return;
+        }
+        for (let i = M.visibleClusters.length - 1; i >= 0; i--) {
+          const cl = M.visibleClusters[i];
+          if (Math.hypot(cl.sx - mx, cl.sy - my) <= cl.r + 3) {
+            M.cx = cl.wx;
+            M.cy = cl.wy;
+            M.mpp = Math.max(1.2, M.mpp * 0.35);
+            scheduleDraw();
+            return;
+          }
         }
         const hit = findPinAt(mx, my);
         M.selectedPin = hit;

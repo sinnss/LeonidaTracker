@@ -1160,6 +1160,8 @@
       <button class="btn" id="timer-top-btn" title="Chronomètre avec préréglages pour les défis chronométrés">⏱️ Chrono</button>
       <button class="btn" id="share-top-btn" title="Générer une carte PNG partageable (sans ID privé)">📸 Carte PNG</button>
       <button class="btn" id="compare-top-btn" title="Comparer 2 sauvegardes entre elles">⚖️ Comparer</button>
+      <button class="btn" id="duel-top-btn" title="Comparer ta progression et tes trophées avec un pote (0 donnée privée)">⚔️ Duel pote</button>
+      <button class="btn" id="session-top-btn" title="Générer un plan de session rentable 30 min / 1 h / 2 h">🎯 Session</button>
       <button class="btn btn-primary" id="ps5-top-btn" title="Récupérer une nouvelle sauvegarde depuis ta PS5">📡 Synchro PS5</button>
       <select id="save-select" title="Choisir une sauvegarde déchiffrée"></select>
       <button class="btn" id="refresh-btn" title="Actualiser les sauvegardes">↻</button>
@@ -1191,6 +1193,7 @@
   <script src="/hub.js"></script>
   <script src="/cheats.js"></script>
   <script src="/world.js"></script>
+  <script src="/v3features.js"></script>
   <script src="/coach.js"></script>
   <script src="/wizard.js"></script>
   <script>
@@ -2574,7 +2577,13 @@
       if (STATE.tab === 'checklist') content = renderChecklist(r);
       else if (STATE.tab === 'hub') content = window.LeonidaHub ? window.LeonidaHub.renderView(r) : '';
       else if (STATE.tab === 'world') content = window.LeonidaWorld ? window.LeonidaWorld.renderView(r) : '';
-      else if (STATE.tab === 'charts') content = window.LeonidaCharts ? window.LeonidaCharts.renderView(r, STATE.history) : '';
+      else if (STATE.tab === 'charts') content = (window.LeonidaCharts ? window.LeonidaCharts.renderView(r, STATE.history) : '') + `
+        <div class="sec-title" style="margin-top:26px;">
+          <span>📜 Frise chronologique de ta route vers le Platine</span>
+          <button class="btn" id="v3-show-recap-btn" style="padding:5px 11px;font-size:12px;">🔔 Voir le récap de ma dernière session</button>
+        </div>
+        <div id="v3-timeline-host"></div>
+      `;
       else if (STATE.tab === 'cheats') content = window.LeonidaCheats ? window.LeonidaCheats.renderView(r) : '';
       else if (STATE.tab === 'map') content = '<div id="map-host"></div>';
       else if (STATE.tab === 'ps5') content = '<div id="ps5-host"></div>';
@@ -2620,6 +2629,9 @@
         window.LeonidaHub.bind(r, render);
       } else if (STATE.tab === 'charts' && window.LeonidaCharts) {
         window.LeonidaCharts.mount(r, STATE.history);
+        window.LeonidaV3?.renderTimelineInto?.(document.getElementById('v3-timeline-host'));
+        const recapBtn = document.getElementById('v3-show-recap-btn');
+        if (recapBtn) recapBtn.onclick = () => window.LeonidaV3?.showLatestRecap?.(false);
       } else if (STATE.tab === 'cheats' && window.LeonidaCheats) {
         window.LeonidaCheats.bind(render);
       } else if (STATE.tab === 'world' && window.LeonidaWorld) {
@@ -2785,6 +2797,8 @@
     $('#timer-top-btn').onclick = () => window.TrackerTools.toggleTimer();
     $('#share-top-btn').onclick = () => window.TrackerTools.openShareCard();
     $('#compare-top-btn').onclick = () => window.TrackerTools.openComparator();
+    $('#duel-top-btn').onclick = () => window.LeonidaV3?.openDuelModal?.();
+    $('#session-top-btn').onclick = () => window.LeonidaV3?.openSessionModal?.(60);
     $('#settings-top-btn').onclick = () => window.LeonidaSettings.open();
     const langSel = $('#lang-select');
     if (langSel && window.LeonidaI18n) {

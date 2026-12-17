@@ -90,9 +90,11 @@ window.PS5Sync = (() => {
               reloadedNow = true;
             }
             window.GTA6Tools?.toast?.('🆕 Nouvelle sauvegarde [NEW] activée !');
+            window.LeonidaV3?.onNewSaveSynced?.();
           }
         } else if (job.kind === 'pair') {
           S.infoBanner = '🎉 PS5 appairée avec succès ! Tu peux quitter l’écran Transfert de données sur ta PS5 et cliquer sur « Récupérer ma dernière save ».';
+          window.LeonidaV3?.playSyncChime?.();
         }
       }
 
@@ -107,6 +109,7 @@ window.PS5Sync = (() => {
             S.infoBanner = '🆕 Nouvelle sauvegarde [NEW] déchiffrée et activée automatiquement ! Les précédentes sont passées en [ANCIEN].';
             if (typeof window.reloadTrackerSaves === 'function') window.reloadTrackerSaves(true);
             window.GTA6Tools?.toast?.('🆕 Nouvelle sauvegarde [NEW] chargée automatiquement !');
+            window.LeonidaV3?.onNewSaveSynced?.();
           }
         }
       }
@@ -164,6 +167,16 @@ window.PS5Sync = (() => {
     await api('POST', '/api/ps5/reachout', { on: true });
     await new Promise(r => setTimeout(r, 400));
     await runAction('pair', {}, '📡 Annonce directe activée ! Ouvre Transfert de données > Save Garage Pairing sur ta PS5.');
+  }
+
+  async function boostPoolKeysAndPair() {
+    S.errorBanner = '';
+    S.infoBanner = '🚀 Activation du Pool communautaire (clés + déchiffrement) et relance de l’appairage…';
+    render();
+    await api('POST', '/api/ps5/cancel', {});
+    await api('POST', '/api/ps5/pool', { keys: true, crypt: true });
+    await new Promise(r => setTimeout(r, 400));
+    await runAction('pair', {}, '🚀 Pool activé ! Sur ta PS5, fais Retour puis resélectionne « Save Garage Pairing ».');
   }
 
   function renderPS5PairingGuide(isRunning, stageElapsed, reachOut) {
@@ -512,7 +525,13 @@ window.PS5Sync = (() => {
 
           ${job.stage === 'pair_key_retry' && isRunning ? `
             <div class="tip-box" style="margin-top:10px;border-color:#f59e0b;background:rgba(245,158,11,0.16);color:#fef3c7;">
-              <b>🔄 Sur ta PS5 :</b> la console a attendu trop longtemps les clés. Reviens en arrière et sélectionne à nouveau <b>« Save Garage Pairing »</b> dans Transfert de données !
+              <div><b>🔄 Clés un peu lentes (serveur GarlicSaves chargé) :</b> sur ta PS5, fais <b>Retour (O)</b> et resélectionne <b>« Save Garage Pairing »</b> dans Transfert de données !</div>
+              ${pool.available && !pool.keys ? `
+                <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <span style="font-size:12px;">💡 Active le <b>Pool communautaire (clés)</b> pour utiliser les relais bénévoles en renfort :</span>
+                  <button class="btn btn-primary" id="ps5-boost-pool-pair" style="padding:7px 13px;font-size:12px;">🚀 Activer le Pool (clés) + Relancer</button>
+                </div>
+              ` : '<div style="margin-top:6px;font-size:12px;color:#86efac;">🌐 Pool communautaire actif — resélectionne simplement « Save Garage Pairing » sur la PS5.</div>'}
             </div>
           ` : ''}
 
@@ -665,6 +684,7 @@ window.PS5Sync = (() => {
     if (q('ps5-pair')) q('ps5-pair').onclick = () => runAction('pair', {}, '📡 Écoute d’appairage active ! Ouvre Transfert de données > Save Garage Pairing sur ta PS5.');
     if (q('adv-pair')) q('adv-pair').onclick = () => runAction('pair', {}, '📡 Écoute d’appairage active !');
     if (q('ps5-force-reachout')) q('ps5-force-reachout').onclick = enableReachOutAndPair;
+    if (q('ps5-boost-pool-pair')) q('ps5-boost-pool-pair').onclick = boostPoolKeysAndPair;
 
     if (q('ps5-signin')) q('ps5-signin').onclick = () => { S.lastOpenedLink = null; runAction('signin', {}, 'Demande du code de connexion GarlicSaves…'); };
     if (q('ps5-signin-cancel')) q('ps5-signin-cancel').onclick = () => runAction('signin-cancel', {}, 'Connexion annulée.');
