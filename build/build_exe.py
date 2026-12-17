@@ -7,7 +7,7 @@ import zlib
 import zipfile
 from pathlib import Path
 
-APP_VERSION = '3.1.1'
+APP_VERSION = '4.0.0'
 BUILD_VERSION = f'{APP_VERSION}-sg1.62.0'
 TRACKER_DIR = Path(__file__).resolve().parent.parent
 SG_APP_DIR = (
@@ -67,7 +67,7 @@ def build_payload(zip_path: Path):
     """Pack ONLY clean tracker code + official Save Garage runtime (ZERO user data)."""
     tracker_files = [
         'server.py', 'guides.py', 'ps5_bridge.py', 'coach_engine.py',
-        'index.html', 'i18n.js', 'map.js', 'ps5sync.js', 'tools.js', 'protips.js', 'charts.js', 'hub.js', 'cheats.js', 'world.js', 'v3features.js', 'coach.js', 'settings.js', 'wizard.js',
+        'index.html', 'i18n.js', 'map.js', 'ps5sync.js', 'tools.js', 'protips.js', 'charts.js', 'hub.js', 'cheats.js', 'world.js', 'v3features.js', 'v4ultra.js', 'coach.js', 'settings.js', 'wizard.js',
     ]
     sg_top_files = [
         'build.json', 'relay.token', 'LICENSE', 'NOTICE', 'CREDITS.md', 'requirements.txt',

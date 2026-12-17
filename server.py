@@ -2163,7 +2163,22 @@ def _summarize_guns(gn_raw):
             'legendary': legendary,
             'leftCount': len(ch.get('left') or []),
         })
-    return {'characters': chars}
+    st_raw = (gn_raw.get('standout') or {}).get('weapons') or (gn_raw.get('standoutList') or {}).get('weapons') or []
+    standout = [{
+        'id': w.get('id'),
+        'label': w.get('label') or w.get('words') or 'Arme unique',
+        'gunLabel': w.get('gunLabel') or '',
+        'type': w.get('type') or 'weapon',
+        'story': bool(w.get('story')),
+        'state': w.get('state') or 'ready',
+        'owned': w.get('state') == 'owned',
+    } for w in st_raw]
+    disc = gn_raw.get('discover') or {}
+    return {
+        'characters': chars,
+        'standout': standout,
+        'discover': {'missing': int(disc.get('missing') or 0), 'missingNamedFinishes': int(disc.get('missingNamedFinishes') or 0)},
+    }
 
 
 def _load_history_raw():
@@ -2602,6 +2617,267 @@ def build_session_plan(report, minutes=60):
     }
 
 
+LEONIDA_ZONES = [
+    {'id': 'vice-city',     'name': 'Vice City',              'icon': '🌆', 'x': -325,  'y': -1256, 'desc': 'Centre-ville, Little Cuba, Crosstown, VCIA'},
+    {'id': 'vice-beach',    'name': 'Vice Beach',             'icon': '🏖️', 'x': 1398,  'y': 1470,  'desc': 'Ocean Beach, hôtels néon, plages & front de mer'},
+    {'id': 'port-gellhorn', 'name': 'Port Gellhorn',          'icon': '⚓', 'x': -6606, 'y': 4030,  'desc': 'Docks, motels, autoroute Ouest & zones industrielles'},
+    {'id': 'ambrosia',      'name': 'Ambrosia',               'icon': '🏭', 'x': -2796, 'y': 3685,  'desc': 'Cœur industriel, raffineries & entrepôts'},
+    {'id': 'leonida-keys',  'name': 'Leonida Keys (Key Lento)','icon': '🏝️', 'x': -2149, 'y': -5723, 'desc': 'Archipel Sud, ponts côtiers & récifs'},
+    {'id': 'hamlet',        'name': 'Grassrivers & Hamlet',   'icon': '🐊', 'x': -2898, 'y': -3226, 'desc': 'Marais, airboats, Sud Vice-Dale'},
+    {'id': 'capri-draper',  'name': 'Capri & Draper Island',  'icon': '🌉', 'x': -7350, 'y': 2200,  'desc': 'Côte Ouest, Capri, terminal Draper Island'},
+    {'id': 'watson-bay',    'name': 'Watson Bay',             'icon': '🚤', 'x': -4862, 'y': -3267, 'desc': 'Baie Sud-Ouest, marinas & criques'},
+    {'id': 'belville',      'name': 'Belville & Waning Sands','icon': '🌴', 'x': -750,  'y': 4050,  'desc': 'Comté de Leonard, banlieues Nord-Est'},
+    {'id': 'millport',      'name': 'Millport',               'icon': '🌲', 'x': -1643, 'y': 6579,  'desc': 'Nord de Leonida, scieries & forêts'},
+    {'id': 'grayson',       'name': 'Grayson & Bonanza',      'icon': '⛰️', 'x': -4600, 'y': 7800,  'desc': 'Montagnes du Nord, Kalaga & Lummox County'},
+    {'id': 'mile-zero',     'name': 'Mile Zero & Îles Sud',   'icon': '✈️', 'x': -7060, 'y': -6831, 'desc': 'Base aérienne Mile Zero & extrême Sud-Ouest'},
+]
+
+
+def build_zones_payload(report):
+    """Zone Hunter: aggregates ALL synced PS5 objectives per iconic Leonida zone."""
+    places = _load_places_cached()
+    pts_map = places.get('pts') or {}
+    ms = report.get('mapSync') or {}
+    by_key = ms.get('_byKey') or {}
+
+    sync_cats = [
+        ('operations', 'Opérations de gangs'),
+        ('cards', 'Cartes à collectionner'),
+        ('stunt-jumps', 'Sauts uniques'),
+        ('under-bridges', 'Vols sous pont'),
+        ('knife-flights', 'Vols sur la tranche'),
+        ('hoops', 'Paniers de basket'),
+        ('big-banks', 'Grandes banques'),
+        ('banks', 'Banques'),
+        ('payday-loans', 'Prêts sur salaire'),
+        ('jewelry', 'Bijouteries'),
+        ('convenience', 'Supérettes'),
+        ('liquor', 'Magasins d’alcool'),
+        ('gyms', 'Salles de sport'),
+        ('shooting-ranges', 'Stands de tir'),
+        ('pool', 'Billard'),
+        ('minigolf', 'Mini-golf'),
+    ]
+
+    zones_acc = {
+        z['id']: {
+            **z,
+            'done': 0,
+            'total': 0,
+            'byCat': {},
+            'todoPins': [],
+        }
+        for z in LEONIDA_ZONES
+    }
+
+    def _nearest_zone(x, y):
+        best_id = LEONIDA_ZONES[0]['id']
+        best_d = 1e18
+        for z in LEONIDA_ZONES:
+            d = (x - z['x']) ** 2 + (y - z['y']) ** 2
+            if d < best_d:
+                best_d = d
+                best_id = z['id']
+        return best_id
+
+    def _norm_c(txt):
+        s = unicodedata.normalize('NFKD', str(txt or '')).encode('ascii', 'ignore').decode('ascii').lower()
+        s = re.sub(r'\s*[-–(]\s*standard\s*\)?\s*$', '', s)
+        s = s.replace('deep red', 'red').replace('navy blue', 'blue').replace('dark blue', 'blue').replace('light blue', 'teal').replace('dusty pink', 'pink').replace('bright orange', 'orange')
+        return re.sub(r'[^a-z0-9]+', ' ', s).strip()
+
+    for cid, clbl in sync_cats:
+        cdata = pts_map.get(cid) or {}
+        coords = cdata.get('p') or []
+        titles = cdata.get('t') or {}
+        kmap = cdata.get('k') or {}
+        tbl = ms.get(cid) or {}
+        bkt = by_key.get(cid) or {}
+        n = len(coords) // 3
+        for i in range(n):
+            x, y = coords[i * 3], coords[i * 3 + 1]
+            zid = _nearest_zone(x, y)
+            zrec = zones_acc[zid]
+            t_raw = titles.get(str(i)) or f'{clbl} #{i + 1}'
+            done = False
+            kv = kmap.get(str(i))
+            if kv is not None and (bkt.get(str(kv).lower()) or {}).get('status') == 'done':
+                done = True
+            elif tbl:
+                nk = _norm_c(t_raw) if cid == 'cards' else ' '.join(str(t_raw).lower().replace('’', "'").split())
+                if (tbl.get(nk) or {}).get('status') == 'done':
+                    done = True
+            zrec['total'] += 1
+            if done:
+                zrec['done'] += 1
+            bc = zrec['byCat'].setdefault(cid, {'id': cid, 'label': clbl, 'done': 0, 'total': 0})
+            bc['total'] += 1
+            if done:
+                bc['done'] += 1
+            elif len(zrec['todoPins']) < 60:
+                zrec['todoPins'].append({'x': x, 'y': y, 'title': t_raw, 'catId': cid, 'catName': clbl})
+
+    zones_out = []
+    for z in LEONIDA_ZONES:
+        zr = zones_acc[z['id']]
+        tot = zr['total']
+        dn = zr['done']
+        pct = round((dn * 100.0 / tot), 1) if tot else 100.0
+        cats_sorted = sorted(zr['byCat'].values(), key=lambda c: (c['total'] - c['done']), reverse=True)
+        zones_out.append({
+            'id': zr['id'],
+            'name': zr['name'],
+            'icon': zr['icon'],
+            'desc': zr['desc'],
+            'x': zr['x'],
+            'y': zr['y'],
+            'done': dn,
+            'total': tot,
+            'remaining': max(0, tot - dn),
+            'percent': pct,
+            'byCat': cats_sorted[:8],
+            'todoPins': zr['todoPins'][:20],
+        })
+    zones_out.sort(key=lambda z: z['percent'], reverse=True)
+    return {'zones': zones_out}
+
+
+def build_deep_analytics(report):
+    """Mega Analytics Lab: 6-pillar radar, Grade S+/A/B, hidden quick wins, economy & 100% simulator metadata."""
+    meta = report.get('meta') or {}
+    ck_lines = (report.get('checklist') or {}).get('lines') or []
+    ck_by_key = {l['key']: l for l in ck_lines}
+    trs = (report.get('trophies') or {}).get('trophies') or []
+    tr_done = sum(1 for t in trs if t.get('state') == 'done')
+    tr_total = len(trs) or 55
+
+    def _avg_group(keys):
+        vals = [min(100.0, float((ck_by_key.get(k) or {}).get('percent') or 0.0)) for k in keys if k in ck_by_key]
+        return round(sum(vals) / len(vals), 1) if vals else 0.0
+
+    pillars = [
+        {'key': 'story',       'label': 'Histoire',    'icon': '🎬', 'pct': _avg_group(['story', 'optionaltasks'])},
+        {'key': 'crime',       'label': 'Crime',       'icon': '🔫', 'pct': _avg_group(['gangs', 'bankjobs', 'paydayloans', 'smashngrabs', 'stickups', 'vaults', 'narcotics', 'jewelry', 'markedbills', 'vehiclesfenced'])},
+        {'key': 'exploration', 'label': 'Exploration', 'icon': '💎', 'pct': _avg_group(['kenton', 'cardsets', 'waink', 'underwater', 'magazines', 'meditation', 'flamingos_or_playlists_1', 'flamingos_or_playlists_2', 'styles'])},
+        {'key': 'activities',  'label': 'Activités',   'icon': '🎮', 'pct': _avg_group(['races', 'racechallenges', 'shootingranges', 'videogames', 'pool', 'minigolf', 'hoops', 'drones', 'stunts'])},
+        {'key': 'challenges',  'label': 'Défis',       'icon': '🏆', 'pct': _avg_group(['challenges', 'bret'])},
+        {'key': 'platinum',    'label': 'Platine',     'icon': '🏅', 'pct': round((tr_done * 100.0 / tr_total), 1)},
+    ]
+
+    overall = float(meta.get('overallStored') or 0.0)
+    composite = round(overall * 0.65 + (tr_done * 100.0 / tr_total) * 0.35, 1)
+    grade = 'S+' if composite >= 95 else ('S' if composite >= 85 else ('A+' if composite >= 75 else ('A' if composite >= 65 else ('B+' if composite >= 52 else ('B' if composite >= 40 else 'C')))))
+
+    # Hidden quick wins detector!
+    hidden_wins = []
+    # 1) Partially looted gang hideouts with exact missing items
+    for loc in ((report.get('gangs') or {}).get('locations') or []):
+        if loc.get('counted') and not loc.get('cleared') and ((loc.get('hits') or 0) > 0):
+            miss = [it.get('item') for it in (loc.get('items') or []) if not it.get('taken') and it.get('item') and not re.match(r'^[0-9a-f]{8}$', str(it.get('item')), re.I)]
+            hidden_wins.append({
+                'kind': 'gang',
+                'icon': '🔫',
+                'title': f"Finir la planque entamée : {loc.get('label')}",
+                'detail': ('Objet manquant : ' + ', '.join(miss)) if miss else (loc.get('state') or 'Objets de valeur restants'),
+                'actionType': 'map_place',
+                'actionVal': loc.get('mapName') or loc.get('label'),
+                'cat': 'operations',
+            })
+    # 2) Checklist lines >= 45% done (almost finished!)
+    for ln in ck_lines:
+        p = float(ln.get('percent') or 0.0)
+        if not ln.get('done') and p >= 45.0:
+            left = ''
+            if ln.get('of') is not None and ln.get('value') is not None:
+                left = f"Reste {max(0, int(ln['of']) - int(ln['value']))}"
+            hidden_wins.append({
+                'kind': 'checklist',
+                'icon': '🎯',
+                'title': f"Ligne presque finie ({round(p)} %) : {ln.get('labelFr')}",
+                'detail': f"{left} • Poids au 100 % : {ln.get('weight')}%",
+                'actionType': 'map_cat' if ln.get('mapCat') else 'tab',
+                'actionVal': ln.get('mapCat') or 'checklist',
+            })
+    # 3) Card sets already started!
+    started_sets = [s for s in (report.get('cardSets') or []) if 0 < (s.get('found') or 0) < (s.get('total') or 1)]
+    started_sets.sort(key=lambda s: (s['found'] / max(1, s['total'])), reverse=True)
+    for cs in started_sets[:3]:
+        hidden_wins.append({
+            'kind': 'cards',
+            'icon': '🃏',
+            'title': f"Set de cartes entamé : {cs['name']} ({cs['found']}/{cs['total']})",
+            'detail': f"Déjà {cs['found']} carte(s) trouvée(s) — continue ce set pour les 15/18 !",
+            'actionType': 'map_cat',
+            'actionVal': 'cards',
+        })
+
+    # Estimated remaining hours per checklist line (for 100% Interactive Simulator!)
+    hours_per_full_line = {
+        'story': 18.0, 'optionaltasks': 4.0, 'gangs': 6.0, 'bankjobs': 3.5, 'paydayloans': 1.2,
+        'smashngrabs': 3.0, 'stickups': 3.0, 'narcotics': 1.5, 'jewelry': 1.5, 'markedbills': 1.5,
+        'vaults': 2.0, 'vehiclesfenced': 1.5, 'kenton': 2.5, 'cardsets': 10.0, 'waink': 3.5,
+        'underwater': 2.5, 'magazines': 2.0, 'meditation': 1.2, 'flamingos_or_playlists_1': 4.5,
+        'flamingos_or_playlists_2': 0.8, 'styles': 3.0, 'races': 3.5, 'racechallenges': 2.0,
+        'shootingranges': 3.5, 'videogames': 0.8, 'pool': 1.0, 'minigolf': 0.6, 'hoops': 3.0,
+        'drones': 3.5, 'stunts': 6.5, 'challenges': 7.5, 'bret': 2.5, 'vehicles': 3.0,
+        'weapons': 1.5, 'animals': 3.5,
+    }
+    sim_lines = []
+    tot_est_hours = 0.0
+    for ln in ck_lines:
+        p = min(100.0, max(0.0, float(ln.get('percent') or 0.0)))
+        rem_frac = 0.0 if ln.get('done') else max(0.0, 1.0 - p / 100.0)
+        est_h = round(hours_per_full_line.get(ln['key'], 2.0) * rem_frac, 1)
+        gain_pct = round(float(ln.get('weight') or 0.0) * rem_frac, 2)
+        if not ln.get('done'):
+            tot_est_hours += est_h
+            sim_lines.append({
+                'key': ln['key'],
+                'labelFr': ln.get('labelFr'),
+                'sectionFr': ln.get('sectionFr'),
+                'percent': round(p, 1),
+                'weight': float(ln.get('weight') or 0.0),
+                'gainPct': gain_pct,
+                'estHours': max(0.2, est_h),
+                'pctPerHour': round(gain_pct / max(0.2, est_h), 2),
+                'mapCat': ln.get('mapCat'),
+            })
+    sim_lines.sort(key=lambda x: x['pctPerHour'], reverse=True)
+
+    # Economy & Crime breakdown
+    fencing_tot = sum(int(f.get('value') or 0) for f in ((report.get('fencing') or {}).get('lines') or []))
+    gar = report.get('garage') or {}
+    vehs = gar.get('vehicles') or []
+    gang_all = (report.get('gangs') or {}).get('allGangs') or {}
+    guns_info = report.get('guns') or {}
+    standout_list = guns_info.get('standout') or []
+
+    return {
+        'overall': round(overall, 2),
+        'compositeScore': composite,
+        'grade': grade,
+        'trophiesDone': tr_done,
+        'trophiesTotal': tr_total,
+        'estHoursTo100': round(tot_est_hours, 1),
+        'pillars': pillars,
+        'hiddenQuickWins': hidden_wins[:14],
+        'simulatorLines': sim_lines,
+        'economy': {
+            'totalMoney': int(meta.get('totalMoney') or 0),
+            'fencingTotal': fencing_tot,
+            'gangLoot': int(gang_all.get('goodsStolen') or 0),
+            'gangKills': int(gang_all.get('membersKilled') or 0),
+            'propertiesOwned': int(gar.get('propertiesOwned') or 0),
+            'vehiclesCount': len(vehs),
+            'vehiclesModded': sum(1 for v in vehs if v.get('modded')),
+            'standoutTotal': len(standout_list),
+            'standoutReady': sum(1 for w in standout_list if w.get('state') in ('ready', 'owned')),
+            'standoutStory': sum(1 for w in standout_list if w.get('story')),
+        },
+        'standoutWeapons': standout_list,
+    }
+
+
 def _ensure_firewall_script() -> Path:
     ps1_path = LEONIDA_HOME / 'setup-pare-feu.ps1'
     if ps1_path.is_file():
@@ -2724,6 +3000,9 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
         if parsed.path == '/v3features.js':
             self._send_file(TRACKER_DIR / 'v3features.js', 'application/javascript; charset=utf-8', allow_gzip=True)
             return
+        if parsed.path == '/v4ultra.js':
+            self._send_file(TRACKER_DIR / 'v4ultra.js', 'application/javascript; charset=utf-8', allow_gzip=True)
+            return
         if parsed.path == '/map/land.webp':
             self._send_file(MAP_DIR / 'land.webp', 'image/webp', cache_max_age=86400)
             return
@@ -2808,6 +3087,28 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             idx = max(0, min(len(saves) - 1, idx))
             rep = build_report(Path(saves[idx]['id']), saves[idx])
             self._send_json(200, build_session_plan(rep, mins))
+            return
+        if parsed.path == '/api/zones':
+            qs = urllib.parse.parse_qs(parsed.query)
+            idx = int((qs.get('index') or ['0'])[0])
+            saves = discover_saves()
+            if not saves:
+                self._send_json(404, {'error': 'Aucune sauvegarde disponible.'})
+                return
+            idx = max(0, min(len(saves) - 1, idx))
+            rep = build_report(Path(saves[idx]['id']), saves[idx])
+            self._send_json(200, build_zones_payload(rep))
+            return
+        if parsed.path == '/api/deep-analytics':
+            qs = urllib.parse.parse_qs(parsed.query)
+            idx = int((qs.get('index') or ['0'])[0])
+            saves = discover_saves()
+            if not saves:
+                self._send_json(404, {'error': 'Aucune sauvegarde disponible.'})
+                return
+            idx = max(0, min(len(saves) - 1, idx))
+            rep = build_report(Path(saves[idx]['id']), saves[idx])
+            self._send_json(200, build_deep_analytics(rep))
             return
         if parsed.path == '/api/ps5/status':
             qs = urllib.parse.parse_qs(parsed.query)

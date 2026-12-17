@@ -593,7 +593,7 @@ window.LeonidaV3 = (() => {
   function updateTevfikTopbar() {
     const on = isTevfikMode();
     document.body.classList.toggle('tevfik-mode', on);
-    const hideIds = ['cmd-top-btn', 'coach-top-btn', 'timer-top-btn', 'share-top-btn', 'compare-top-btn', 'duel-top-btn', 'session-top-btn', 'save-select', 'lang-select'];
+    const hideIds = ['cmd-top-btn', 'coach-top-btn', 'timer-top-btn', 'share-top-btn', 'compare-top-btn', 'duel-top-btn', 'session-top-btn', 'companion-top-btn', 'stream-top-btn', 'save-select', 'lang-select'];
     hideIds.forEach(id => {
       const el = document.getElementById(id);
       if (el) el.style.display = on ? 'none' : '';

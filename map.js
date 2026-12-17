@@ -7,11 +7,18 @@ window.LeonidaMap = (() => {
   const CHECKED_KEY = 'gta6-tracker-map-checked-v1';
   const NOTES_KEY = 'gta6-tracker-map-notes-v1';
   const THEME_KEY = 'gta6-tracker-map-theme-v2';
+  const SPOTS_KEY = 'leonida-custom-spots-v1';
 
   let pinNotes = {};
   try { pinNotes = JSON.parse(localStorage.getItem(NOTES_KEY) || '{}') || {}; } catch (_) { pinNotes = {}; }
   function savePinNotes() {
     try { localStorage.setItem(NOTES_KEY, JSON.stringify(pinNotes)); } catch (_) {}
+  }
+
+  let customSpots = [];
+  try { customSpots = JSON.parse(localStorage.getItem(SPOTS_KEY) || '[]'); if (!Array.isArray(customSpots)) customSpots = []; } catch (_) { customSpots = []; }
+  function saveCustomSpots() {
+    try { localStorage.setItem(SPOTS_KEY, JSON.stringify(customSpots)); } catch (_) {}
   }
 
   const GM_KIND = { depth: 1, land: 10, sand: 11, wild: 12, park: 13, building: 20 };
@@ -1211,6 +1218,37 @@ window.LeonidaMap = (() => {
       for (let i = 0; i < rawDrawList.length; i++) drawSinglePin(rawDrawList[i]);
     }
 
+    // Saved multi-waypoints (customSpots) drawn as bright golden stars & clickable!
+    for (let i = 0; i < customSpots.length; i++) {
+      const sp = customSpots[i];
+      const [sx, sy] = worldToScreen(sp.x, sp.y);
+      if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(sx, sy, 10, 0, Math.PI * 2);
+      ctx.fillStyle = '#facc15';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#090b12';
+      ctx.stroke();
+      ctx.font = '12px Segoe UI Emoji, Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(sp.icon || '⭐', sx, sy + 0.5);
+      ctx.restore();
+      M.visiblePins.push({
+        key: 'spot:' + sp.id,
+        catId: 'custom',
+        catName: 'Mon spot perso',
+        color: '#facc15',
+        title: `${sp.icon || '⭐'} ${sp.title}`,
+        x: sp.x, y: sp.y, z: 0, sx, sy, r: 12,
+        checked: false,
+        saveInfo: null,
+        spotId: sp.id,
+      });
+    }
+
     // Multi-stop optimized tour route (① -> ② -> ... -> ⑩)
     if (M.route.length) {
       ctx.save();
@@ -2377,6 +2415,7 @@ window.LeonidaMap = (() => {
             <button class="btn" id="map-route" title="Tracer un itinéraire optimisé sur les 10 prochains points (R)">${M.route.length ? '✕ Tournée (' + M.route.length + ')' : '🧭 Tournée (10)'}</button>
             <button class="btn ${M.clusterMode ? 'btn-primary' : ''}" id="map-cluster" title="Regrouper automatiquement les points en bulles chiffrées au dézoom">🔵 Clusters</button>
             <button class="btn ${M.showHeatmap ? 'btn-primary' : ''}" id="map-heatmap" title="Afficher les zones les plus denses en objectifs non faits">🔥 Zones</button>
+            <button class="btn" id="map-spots-btn" title="Gérer, exporter ou importer tes repères personnels (clic droit sur la carte pour en poser)">📌 Spots (${customSpots.length})</button>
             <button class="btn ${M.rulerMode ? 'btn-primary' : ''}" id="map-ruler" title="Mesurer la distance & temps voiture/hélico entre 2 points (M)">📏 Mesurer</button>
             <button class="btn ${M.theme === 'ps5' || M.theme === 'light' ? 'btn-primary' : ''}" data-mtheme="ps5" title="Carte officielle style Menu Pause PS5 (0,25 m)">🎮 PS5</button>
             <button class="btn ${M.theme === 'dark' ? 'btn-primary' : ''}" data-mtheme="dark" title="Carte PS5 mode Nuit (contraste fort)">🌙 Nuit</button>
@@ -2435,6 +2474,8 @@ window.LeonidaMap = (() => {
       clBtn.classList.toggle('btn-primary', M.clusterMode);
       scheduleDraw();
     };
+    const spotsBtn = document.getElementById('map-spots-btn');
+    if (spotsBtn) spotsBtn.onclick = () => openCustomSpotsModal();
     const heatBtn = document.getElementById('map-heatmap');
     if (heatBtn) heatBtn.onclick = () => {
       M.showHeatmap = !M.showHeatmap;
@@ -2545,11 +2586,20 @@ window.LeonidaMap = (() => {
       e.preventDefault();
       const rect = M.canvas.getBoundingClientRect();
       const [wx, wy] = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
-      M.customPin = { x: wx, y: wy };
+      const name = prompt('📌 Nom de ton nouveau repère perso (clic droit) :', 'Spot perso #' + (customSpots.length + 1));
+      if (name === null) return;
+      const icons = ['⭐', '🚗', '💰', '⚠️', '🎯', '🔥'];
+      const icon = icons[customSpots.length % icons.length];
+      const sp = { id: 'sp_' + Date.now(), title: (name.trim() || 'Mon spot'), icon, x: Math.round(wx), y: Math.round(wy) };
+      customSpots.push(sp);
+      saveCustomSpots();
+      const sb = document.getElementById('map-spots-btn');
+      if (sb) sb.textContent = `📌 Spots (${customSpots.length})`;
       M.selectedPin = {
-        key: 'custom-pin', catId: 'custom', catName: 'Repère perso', color: '#facc15',
-        title: '📌 Mon repère personnalisé', x: wx, y: wy, z: 0, checked: false, saveInfo: null,
+        key: 'spot:' + sp.id, catId: 'custom', catName: 'Mon spot perso', color: '#facc15',
+        title: `${sp.icon} ${sp.title}`, x: sp.x, y: sp.y, z: 0, checked: false, saveInfo: null, spotId: sp.id,
       };
+      window.GTA6Tools?.toast?.(`📌 Repère « ${sp.title} » enregistré !`);
       renderPopup();
       scheduleDraw();
     };
@@ -2694,6 +2744,122 @@ window.LeonidaMap = (() => {
     scheduleDraw();
   });
 
+  function openCustomSpotsModal() {
+    const ov = document.createElement('div');
+    ov.className = 'cmd-overlay';
+    ov.style.paddingTop = '6vh';
+    const drawList = () => {
+      ov.innerHTML = `
+        <div class="card cmd-modal" style="width:600px;max-width:94vw;max-height:80vh;overflow-y:auto;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <div>
+              <div style="font-size:17px;font-weight:900;">📌 Mes Repères Personnels (${customSpots.length})</div>
+              <div style="font-size:11.5px;color:var(--muted);">Fais un <b>clic droit</b> n’importe où sur la carte PS5 pour poser un nouveau repère !</div>
+            </div>
+            <button class="btn" id="sp-close">✕</button>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+            <button class="btn" id="sp-export" style="font-size:12px;">📤 Exporter mes spots (.json)</button>
+            <button class="btn" id="sp-import" style="font-size:12px;">📥 Importer spots d’un pote</button>
+            <input type="file" id="sp-file" accept=".json,application/json" style="display:none;" />
+          </div>
+          ${customSpots.length ? `
+            <div class="item-list">
+              ${customSpots.map((sp, i) => `
+                <div class="item-pill">
+                  <div>
+                    <div><b>${esc(sp.icon || '⭐')} ${esc(sp.title)}</b></div>
+                    <div class="item-desc">X ${sp.x}, Y ${sp.y}</div>
+                  </div>
+                  <div style="display:flex;gap:5px;">
+                    <button class="btn btn-primary" data-spgo="${i}" style="padding:4px 9px;font-size:11.5px;">📍 Aller</button>
+                    <button class="btn" data-spdel="${i}" style="padding:4px 8px;font-size:11.5px;color:#fda4af;">🗑️</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          ` : '<div class="empty">Aucun repère perso encore posé. Fais clic droit sur la carte PS5 !</div>'}
+        </div>
+      `;
+      ov.querySelector('#sp-close').onclick = () => ov.remove();
+      ov.querySelector('#sp-export').onclick = () => {
+        const blob = new Blob([JSON.stringify(customSpots, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'leonida-mes-spots.json';
+        a.click();
+        window.GTA6Tools?.toast?.('📤 Repères exportés !');
+      };
+      ov.querySelector('#sp-import').onclick = () => ov.querySelector('#sp-file').click();
+      ov.querySelector('#sp-file').onchange = async (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        try {
+          const arr = JSON.parse(await f.text());
+          if (Array.isArray(arr)) {
+            arr.forEach(x => { if (x && Number.isFinite(x.x) && Number.isFinite(x.y)) customSpots.push({ id: 'sp_' + Date.now() + '_' + Math.random(), title: String(x.title || 'Spot'), icon: String(x.icon || '⭐'), x: Number(x.x), y: Number(x.y) }); });
+            saveCustomSpots();
+            const sb = document.getElementById('map-spots-btn');
+            if (sb) sb.textContent = `📌 Spots (${customSpots.length})`;
+            scheduleDraw();
+            drawList();
+            window.GTA6Tools?.toast?.(`📥 ${arr.length} repère(s) importé(s) !`);
+          }
+        } catch (_) {}
+      };
+      ov.querySelectorAll('[data-spgo]').forEach(b => {
+        b.onclick = () => {
+          const sp = customSpots[Number(b.dataset.spgo)];
+          if (!sp) return;
+          ov.remove();
+          centerOn(sp.x, sp.y, 1.0);
+        };
+      });
+      ov.querySelectorAll('[data-spdel]').forEach(b => {
+        b.onclick = () => {
+          customSpots.splice(Number(b.dataset.spdel), 1);
+          saveCustomSpots();
+          const sb = document.getElementById('map-spots-btn');
+          if (sb) sb.textContent = `📌 Spots (${customSpots.length})`;
+          scheduleDraw();
+          drawList();
+        };
+      });
+    };
+    ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+    document.body.appendChild(ov);
+    drawList();
+  }
+
+  function startCustomZoneTour(zone) {
+    if (!zone || !Array.isArray(zone.todoPins) || !zone.todoPins.length) return;
+    const pool = [...zone.todoPins];
+    const cats = new Set(pool.map(p => p.catId).filter(Boolean));
+    cats.forEach(c => M.enabled.add(c));
+    let curX = zone.x, curY = zone.y;
+    const tour = [];
+    let totD = 0;
+    while (pool.length && tour.length < 10) {
+      let bi = 0, bd = Infinity;
+      for (let i = 0; i < pool.length; i++) {
+        const d = Math.hypot(pool[i].x - curX, pool[i].y - curY);
+        if (d < bd) { bd = d; bi = i; }
+      }
+      const nxt = pool.splice(bi, 1)[0];
+      totD += bd;
+      tour.push(nxt);
+      curX = nxt.x; curY = nxt.y;
+    }
+    M.route = tour;
+    M.routeDistM = totD;
+    M.cx = zone.x; M.cy = zone.y; M.mpp = 3.2;
+    const rb = document.getElementById('map-route');
+    if (rb) rb.textContent = `✕ Tournée (${tour.length})`;
+    renderSidebar();
+    scheduleDraw();
+    window.GTA6Tools?.toast?.(`🧭 Tournée « ${zone.name} » : ${tour.length} objectifs (${(totD / 1000).toFixed(1).replace('.', ',')} km) !`);
+  }
+
   function focusXY(x, y, catId) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     if (catId) M.enabled.add(catId);
@@ -2703,5 +2869,5 @@ window.LeonidaMap = (() => {
     scheduleDraw();
   }
 
-  return { mount, focusCategory, focusXY, applyPreset, ensureLoaded, getSearchIndex, jumpToPlace, jumpToCard, buildOptimizedRoute, focusNearest, toggleTour };
+  return { mount, focusCategory, focusXY, applyPreset, ensureLoaded, getSearchIndex, jumpToPlace, jumpToCard, buildOptimizedRoute, startCustomZoneTour, focusNearest, toggleTour };
 })();
