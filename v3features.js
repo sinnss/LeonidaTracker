@@ -8,6 +8,9 @@ window.LeonidaV3 = (() => {
   const PSEUDO_KEY = 'leonida-duel-pseudo-v1';
   const FRIEND_KEY = 'leonida-duel-friend-v1';
   const SESSION_CHK_KEY = 'leonida-session-checked-v1';
+  const TEVFIK_KEY = 'leonida-tevfik-mode-v1';
+  let tevfikStepIdx = 0;
+  let tevfikSubView = 'home'; // 'home' | 'map' | 'ps5' | 'trophies'
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
   const fmtPct = (n) => (n == null ? '0,00 %' : Number(n).toFixed(2).replace('.', ',') + ' %');
@@ -567,5 +570,262 @@ window.LeonidaV3 = (() => {
     setTimeout(() => showLatestRecap(true), 900);
   }
 
-  return { openDuelModal, renderTimelineInto, openSessionModal, showLatestRecap, onNewSaveSynced, playSyncChime };
+  // =========================================================================
+  // 5. MODE TEVFIK (ULTRA-SIMPLE — ZERO JARGON, 1 SEUL TRUC A LA FOIS !)
+  // =========================================================================
+  function isTevfikMode() {
+    try { return localStorage.getItem(TEVFIK_KEY) === '1'; } catch (_) { return false; }
+  }
+
+  function setTevfikMode(on, rerenderCb) {
+    try { localStorage.setItem(TEVFIK_KEY, on ? '1' : '0'); } catch (_) {}
+    tevfikSubView = 'home';
+    document.body.classList.toggle('tevfik-mode', !!on);
+    updateTevfikTopbar();
+    if (on) {
+      window.GTA6Tools?.toast?.('🐣 Mode Tevfik activé ! Tout est simplifié au maximum.');
+    } else {
+      window.GTA6Tools?.toast?.('🧠 Retour au mode complet !');
+    }
+    if (typeof rerenderCb === 'function') rerenderCb();
+  }
+
+  function updateTevfikTopbar() {
+    const on = isTevfikMode();
+    document.body.classList.toggle('tevfik-mode', on);
+    const hideIds = ['cmd-top-btn', 'coach-top-btn', 'timer-top-btn', 'share-top-btn', 'compare-top-btn', 'duel-top-btn', 'session-top-btn', 'save-select', 'lang-select'];
+    hideIds.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = on ? 'none' : '';
+    });
+    const tBtn = document.getElementById('tevfik-top-btn');
+    if (tBtn) {
+      tBtn.textContent = on ? '🧠 Quitter Mode Tevfik' : '🐣 Mode Tevfik';
+      tBtn.style.borderColor = on ? '#f59e0b' : '';
+      tBtn.style.background = on ? 'rgba(245,158,11,0.22)' : '';
+      tBtn.style.color = on ? '#fef08a' : '';
+    }
+  }
+
+  function renderTevfikView(r, rerenderCb) {
+    const app = document.getElementById('app');
+    if (!app) return;
+    updateTevfikTopbar();
+
+    if (tevfikSubView === 'map') {
+      app.innerHTML = `
+        <div class="card" style="margin-bottom:12px;border-color:#f59e0b;background:rgba(245,158,11,0.14);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div style="font-size:15px;font-weight:900;color:#fef08a;">🐣 Mode Tevfik — La Carte (clique sur un point pour voir où il est !)</div>
+          <button class="btn btn-primary" id="tvf-back-home" style="padding:10px 18px;font-size:14px;">⬅️ Retour à l’écran simple</button>
+        </div>
+        <div id="map-host"></div>
+      `;
+      document.getElementById('tvf-back-home').onclick = () => { tevfikSubView = 'home'; renderTevfikView(r, rerenderCb); };
+      window.LeonidaMap?.mount?.(document.getElementById('map-host'), r.playerPosition, r.mapSync);
+      return;
+    }
+
+    if (tevfikSubView === 'ps5') {
+      app.innerHTML = `
+        <div class="card" style="margin-bottom:12px;border-color:#f59e0b;background:rgba(245,158,11,0.14);">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div>
+              <div style="font-size:16px;font-weight:900;color:#fef08a;">🐣 Mode Tevfik — Prendre ta sauvegarde PS5 (3 étapes faciles)</div>
+              <div style="font-size:13px;color:#fef3c7;margin-top:4px;">1️⃣ Allume ta PS5 sur le menu • 2️⃣ Clique sur le gros bouton rose ci-dessous • 3️⃣ Appuie <b>1 seconde</b> sur le bouton Power de la PS5 quand ça te le dit !</div>
+            </div>
+            <button class="btn btn-primary" id="tvf-back-home" style="padding:10px 18px;font-size:14px;">⬅️ Retour à l’écran simple</button>
+          </div>
+        </div>
+        <div id="ps5-host"></div>
+      `;
+      document.getElementById('tvf-back-home').onclick = () => { tevfikSubView = 'home'; renderTevfikView(r, rerenderCb); };
+      window.PS5Sync?.mount?.(document.getElementById('ps5-host'));
+      return;
+    }
+
+    const pct = Number(r.meta?.overallStored || 0);
+    const leftPct = Math.max(0, 100 - pct);
+    const trs = r.trophies?.trophies || [];
+    const trDone = trs.filter(t => t.state === 'done').length;
+    const trLeft = Math.max(0, trs.length - trDone);
+    const money = r.meta?.totalMoney;
+
+    // Build simple 1-at-a-time "DO THIS NOW" suggestions!
+    const quick = (r.trophies?.quickNext || []).map(q => ({
+      badge: '🏆 TROPHÉE FACILE',
+      title: q.name,
+      explain: q.reason || 'Fais juste cette action dans le jeu pour gagner le trophée !',
+      how: q.speedTag || 'Rapide',
+      mapCat: q.mapCat,
+      tab: q.tabLink,
+    }));
+    const lines = (r.checklist?.lines || []).filter(l => !l.done && l.mapCat).slice(0, 5).map(l => ({
+      badge: '🎯 AVANCER LE 100 %',
+      title: l.labelFr,
+      explain: l.of != null ? `Tu es à ${l.value ?? 0} sur ${l.of}. Va en faire quelques-uns sur la carte !` : `Continue cette activité pour monter ton 100 % !`,
+      how: `Poids ${l.weight}%`,
+      mapCat: l.mapCat,
+      tab: 'checklist',
+    }));
+    const todoPool = [...quick, ...lines];
+    const curTodo = todoPool.length ? todoPool[tevfikStepIdx % todoPool.length] : null;
+
+    if (tevfikSubView === 'trophies') {
+      const remList = trs.filter(t => t.state !== 'done').slice(0, 12);
+      app.innerHTML = `
+        <div class="card" style="margin-bottom:14px;border-color:#f59e0b;background:rgba(245,158,11,0.14);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div style="font-size:16px;font-weight:900;color:#fef08a;">🏆 Tes trophées qu’il te reste (${trLeft} restants — tu en as déjà ${trDone} !)</div>
+          <button class="btn btn-primary" id="tvf-back-home" style="padding:10px 18px;font-size:14px;">⬅️ Retour à l’écran simple</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          ${remList.map((t, idx) => `
+            <div class="card" style="padding:14px 16px;border-left:5px solid #38e8ff;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                <div>
+                  <div style="font-size:17px;font-weight:900;">${idx + 1}. ${esc(t.name)}</div>
+                  <div style="font-size:14px;color:var(--text);margin-top:4px;">👉 <b>Ce qu’il faut faire :</b> ${esc(t.reqFr || t.req)}</div>
+                  ${t.missingHint ? `<div style="font-size:13.5px;color:#67e8f9;margin-top:4px;">📊 ${esc(t.missingHint)}</div>` : ''}
+                  ${t.tipFr ? `<div style="font-size:13px;color:#fde68a;margin-top:4px;">💡 <b>Astuce simple :</b> ${esc(t.tipFr)}</div>` : ''}
+                </div>
+                ${t.mapCat ? `<button class="btn btn-primary" data-tvf-map="${esc(t.mapCat)}" style="padding:10px 16px;font-size:13.5px;">🗺️ Voir où c’est</button>` : ''}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+      document.getElementById('tvf-back-home').onclick = () => { tevfikSubView = 'home'; renderTevfikView(r, rerenderCb); };
+      app.querySelectorAll('[data-tvf-map]').forEach(b => {
+        b.onclick = () => {
+          window.LeonidaMap?.focusCategory?.(b.dataset.tvfMap);
+          tevfikSubView = 'map';
+          renderTevfikView(r, rerenderCb);
+        };
+      });
+      return;
+    }
+
+    // Simple 6-bar summary (no jargon!)
+    const ckMap = Object.fromEntries((r.checklist?.lines || []).map(l => [l.key, l]));
+    const simpleBars = [
+      { ico: '🎬', lbl: 'Histoire principale', pct: Number(ckMap.story?.percent || 0), txt: ckMap.story?.done ? 'Terminée !' : `${Math.round(ckMap.story?.percent || 0)} %` },
+      { ico: '🔫', lbl: 'Planques de gangs', pct: Number(ckMap.gangs?.percent || 0), txt: `${ckMap.gangs?.value ?? 0} sur ${ckMap.gangs?.of ?? 39}`, mapCat: 'operations' },
+      { ico: '🏦', lbl: 'Coffres de grandes banques', pct: Number(ckMap.vaults?.percent || 0), txt: `${ckMap.vaults?.value ?? 0} sur ${ckMap.vaults?.of ?? 8}`, mapCat: 'big-banks' },
+      { ico: '🏆', lbl: 'Défis (70 requis)', pct: Number(ckMap.challenges?.percent || 0), txt: `${ckMap.challenges?.value ?? 0} sur 70` },
+      { ico: '🚀', lbl: 'Cascades uniques', pct: Number(ckMap.stunts?.percent || 0), txt: `${ckMap.stunts?.value ?? 0} sur 300`, mapCat: 'stunt-jumps' },
+      { ico: '🃏', lbl: 'Sets de cartes (15 requis)', pct: Number(ckMap.cardsets?.percent || 0), txt: `${ckMap.cardsets?.value ?? 0} sur 15`, mapCat: 'cards' },
+    ];
+
+    app.innerHTML = `
+      <div class="card" style="margin-bottom:16px;border:2px solid #f59e0b;background:linear-gradient(135deg,rgba(245,158,11,0.18),rgba(255,95,135,0.12),var(--card));text-align:center;padding:18px;">
+        <div style="font-size:24px;font-weight:900;color:#fef08a;">🐣 MODE TEVFIK — VERSION ULTRA-SIMPLE</div>
+        <div style="font-size:14px;color:var(--text);margin-top:4px;">Pas de prise de tête, pas de boutons compliqués : regarde juste tes gros chiffres et clique sur ce que tu veux faire !</div>
+      </div>
+
+      <div class="grid-3" style="margin-bottom:16px;">
+        <div class="card" style="text-align:center;padding:20px;border-color:rgba(56,232,255,0.45);">
+          <div style="font-size:14px;color:var(--muted);font-weight:700;">🎯 TON 100 % DU JEU</div>
+          <div style="font-size:40px;font-weight:900;color:var(--cyan);margin:4px 0;">${fmtPct(pct)}</div>
+          <div style="font-size:13px;color:var(--text);">Il te reste <b>${fmtPct(leftPct)}</b></div>
+        </div>
+        <div class="card" style="text-align:center;padding:20px;border-color:rgba(167,139,250,0.45);">
+          <div style="font-size:14px;color:var(--muted);font-weight:700;">🏆 TES TROPHÉES PS5</div>
+          <div style="font-size:40px;font-weight:900;color:#ddd6fe;margin:4px 0;">${trDone} / ${trs.length || 55}</div>
+          <div style="font-size:13px;color:var(--text);">Plus que <b>${trLeft}</b> avant le Platine !</div>
+        </div>
+        <div class="card" style="text-align:center;padding:20px;border-color:rgba(34,197,94,0.45);">
+          <div style="font-size:14px;color:var(--muted);font-weight:700;">💰 TON ARGENT TOTAL</div>
+          <div style="font-size:34px;font-weight:900;color:#86efac;margin:8px 0;">${money != null ? fmtMoney(money) : '—'}</div>
+          <div style="font-size:13px;color:var(--text);">Sauvegarde : <b>${esc(r.meta?.savedAtLocal || 'À jour')}</b></div>
+        </div>
+      </div>
+
+      ${curTodo ? `
+        <div class="card" style="margin-bottom:16px;padding:20px;border:2px solid #22c55e;background:linear-gradient(135deg,rgba(34,197,94,0.16),var(--card) 60%);">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+            <span class="badge b-done" style="font-size:13px;padding:5px 12px;">👉 FAIS ÇA MAINTENANT • ${esc(curTodo.badge)}</span>
+            <span class="badge b-info" style="font-size:12.5px;">${esc(curTodo.how)}</span>
+          </div>
+          <div style="font-size:24px;font-weight:900;margin-bottom:6px;">${esc(curTodo.title)}</div>
+          <div style="font-size:15px;color:var(--text);margin-bottom:14px;">${esc(curTodo.explain)}</div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            ${curTodo.mapCat ? `<button class="btn btn-primary" id="tvf-todo-map" style="padding:12px 20px;font-size:15px;font-weight:900;">🗺️ MONTRE-MOI OÙ C’EST SUR LA CARTE</button>` : ''}
+            <button class="btn" id="tvf-todo-next" style="padding:12px 18px;font-size:14px;">⏭️ Montre-moi un autre truc facile</button>
+          </div>
+        </div>
+      ` : ''}
+
+      <div style="font-size:18px;font-weight:900;margin-bottom:10px;">👇 Tu veux faire quoi ? (clique sur un gros bouton)</div>
+      <div class="grid-2" style="margin-bottom:18px;">
+        <button class="card" id="tvf-go-map" style="cursor:pointer;text-align:left;padding:20px;border:2px solid rgba(56,232,255,0.45);color:var(--text);transition:transform .12s;">
+          <div style="font-size:28px;">🗺️</div>
+          <div style="font-size:19px;font-weight:900;margin-top:4px;">VOIR LA CARTE DE LEONIDA</div>
+          <div style="font-size:13.5px;color:var(--muted);margin-top:4px;">Trouve où sont les cartes, planques, banques, sauts et ta position.</div>
+        </button>
+        <button class="card" id="tvf-go-trophies" style="cursor:pointer;text-align:left;padding:20px;border:2px solid rgba(167,139,250,0.45);color:var(--text);transition:transform .12s;">
+          <div style="font-size:28px;">🏆</div>
+          <div style="font-size:19px;font-weight:900;margin-top:4px;">MES TROPHÉES RESTANTS (${trLeft})</div>
+          <div style="font-size:13.5px;color:var(--muted);margin-top:4px;">Liste ultra-simple de ce qu’il te manque pour le Platine.</div>
+        </button>
+        <button class="card" id="tvf-go-ps5" style="cursor:pointer;text-align:left;padding:20px;border:2px solid rgba(255,95,135,0.45);color:var(--text);transition:transform .12s;">
+          <div style="font-size:28px;">📡</div>
+          <div style="font-size:19px;font-weight:900;margin-top:4px;">METTRE À JOUR DEPUIS MA PS5</div>
+          <div style="font-size:13.5px;color:var(--muted);margin-top:4px;">Récupère ta nouvelle partie en 3 étapes faciles (100 % sans risque).</div>
+        </button>
+        <button class="card" id="tvf-go-duel" style="cursor:pointer;text-align:left;padding:20px;border:2px solid rgba(34,197,94,0.45);color:var(--text);transition:transform .12s;">
+          <div style="font-size:28px;">⚔️</div>
+          <div style="font-size:19px;font-weight:900;margin-top:4px;">COMPARER AVEC MON POTE</div>
+          <div style="font-size:13.5px;color:var(--muted);margin-top:4px;">Vois qui est devant entre toi et ton pote avec un simple code Discord !</div>
+        </button>
+      </div>
+
+      <div class="card" style="padding:16px;">
+        <div style="font-size:16px;font-weight:900;margin-bottom:10px;">📊 Où tu en es en gros :</div>
+        <div class="grid-2">
+          ${simpleBars.map(b => `
+            <div class="row-card ${b.pct >= 100 ? 'is-done' : ''}" style="padding:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <span style="font-size:14.5px;font-weight:800;">${b.ico} ${esc(b.lbl)}</span>
+                <span class="badge ${b.pct >= 100 ? 'b-done' : 'b-prog'}">${b.pct >= 100 ? '✅ Fini !' : esc(b.txt)}</span>
+              </div>
+              <div class="bar"><div class="bar-fill ${b.pct >= 100 ? 'done' : ''}" style="width:${Math.min(100, b.pct)}%"></div></div>
+              ${b.mapCat && b.pct < 100 ? `<button class="map-link-btn" style="margin-top:8px;" data-tvf-map="${esc(b.mapCat)}">🗺️ Voir sur la carte</button>` : ''}
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+
+    const todoMap = document.getElementById('tvf-todo-map');
+    if (todoMap && curTodo?.mapCat) todoMap.onclick = () => {
+      window.LeonidaMap?.focusCategory?.(curTodo.mapCat);
+      tevfikSubView = 'map';
+      renderTevfikView(r, rerenderCb);
+    };
+    const todoNext = document.getElementById('tvf-todo-next');
+    if (todoNext) todoNext.onclick = () => {
+      tevfikStepIdx = (tevfikStepIdx + 1) % Math.max(1, todoPool.length);
+      renderTevfikView(r, rerenderCb);
+    };
+    document.getElementById('tvf-go-map').onclick = () => { tevfikSubView = 'map'; renderTevfikView(r, rerenderCb); };
+    document.getElementById('tvf-go-trophies').onclick = () => { tevfikSubView = 'trophies'; renderTevfikView(r, rerenderCb); };
+    document.getElementById('tvf-go-ps5').onclick = () => { tevfikSubView = 'ps5'; renderTevfikView(r, rerenderCb); };
+    document.getElementById('tvf-go-duel').onclick = () => openDuelModal();
+    app.querySelectorAll('[data-tvf-map]').forEach(b => {
+      b.onclick = () => {
+        window.LeonidaMap?.focusCategory?.(b.dataset.tvfMap);
+        tevfikSubView = 'map';
+        renderTevfikView(r, rerenderCb);
+      };
+    });
+  }
+
+  function openTevfikPs5(r, rerenderCb) {
+    tevfikSubView = 'ps5';
+    renderTevfikView(r, rerenderCb);
+  }
+
+  return {
+    openDuelModal, renderTimelineInto, openSessionModal, showLatestRecap, onNewSaveSynced, playSyncChime,
+    isTevfikMode, setTevfikMode, updateTevfikTopbar, renderTevfikView, openTevfikPs5,
+  };
 })();

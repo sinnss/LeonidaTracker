@@ -1162,6 +1162,7 @@
       <button class="btn" id="compare-top-btn" title="Comparer 2 sauvegardes entre elles">⚖️ Comparer</button>
       <button class="btn" id="duel-top-btn" title="Comparer ta progression et tes trophées avec un pote (0 donnée privée)">⚔️ Duel pote</button>
       <button class="btn" id="session-top-btn" title="Générer un plan de session rentable 30 min / 1 h / 2 h">🎯 Session</button>
+      <button class="btn" id="tevfik-top-btn" title="Activer le Mode Tevfik : interface ultra-simplifiée avec 4 gros boutons, zéro prise de tête !">🐣 Mode Tevfik</button>
       <button class="btn btn-primary" id="ps5-top-btn" title="Récupérer une nouvelle sauvegarde depuis ta PS5">📡 Synchro PS5</button>
       <select id="save-select" title="Choisir une sauvegarde déchiffrée"></select>
       <button class="btn" id="refresh-btn" title="Actualiser les sauvegardes">↻</button>
@@ -2544,6 +2545,11 @@
     function render() {
       const r = STATE.report;
       if (!r) return;
+      if (window.LeonidaV3?.isTevfikMode?.()) {
+        window.LeonidaV3.renderTevfikView(r, render);
+        return;
+      }
+      window.LeonidaV3?.updateTevfikTopbar?.();
       if (STATE.tab !== 'ps5' && window.PS5Sync) window.PS5Sync.unmount();
 
       const ckRem = (r.checklist?.lines || []).filter(l => !l.done).length;
@@ -2799,6 +2805,7 @@
     $('#compare-top-btn').onclick = () => window.TrackerTools.openComparator();
     $('#duel-top-btn').onclick = () => window.LeonidaV3?.openDuelModal?.();
     $('#session-top-btn').onclick = () => window.LeonidaV3?.openSessionModal?.(60);
+    $('#tevfik-top-btn').onclick = () => window.LeonidaV3?.setTevfikMode?.(!window.LeonidaV3.isTevfikMode(), render);
     $('#settings-top-btn').onclick = () => window.LeonidaSettings.open();
     const langSel = $('#lang-select');
     if (langSel && window.LeonidaI18n) {
@@ -2815,6 +2822,10 @@
     $('#ps5-top-btn').onclick = () => {
       STATE.exploreNoSave = false;
       if (!STATE.saves.length) { loadSaves(); return; }
+      if (window.LeonidaV3?.isTevfikMode?.()) {
+        window.LeonidaV3.openTevfikPs5(STATE.report, render);
+        return;
+      }
       STATE.tab = 'ps5';
       render();
       window.scrollTo({ top: 260, behavior: 'smooth' });
