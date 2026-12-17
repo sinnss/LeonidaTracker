@@ -1677,6 +1677,7 @@
 
       const locByKey = {};
       for (const loc of gangLocs) {
+        if (loc.owner) locByKey[loc.owner] = loc;
         if (loc.id) locByKey[loc.id] = loc;
         if (loc.key) locByKey[loc.key] = loc;
         if (loc.name) locByKey[loc.name] = loc;
@@ -1714,18 +1715,32 @@
         <div class="grid-2">
           ${gangList.map(g => {
             const locs = g.locations || [];
+            const clearedN = locs.filter(ln => {
+              const inf = locByKey[ln] || {};
+              return Boolean(inf.cleared || inf.done);
+            }).length;
             return `
-              <div class="row-card">
+              <div class="row-card ${clearedN >= locs.length && locs.length ? 'is-done' : ''}">
                 <div class="row-top">
                   <div class="row-title">${esc(g.name || g.key)}</div>
-                  <span class="badge b-info">${locs.length} lieux</span>
+                  <span class="badge ${clearedN >= locs.length && locs.length ? 'b-done' : (clearedN > 0 ? 'b-prog' : 'b-info')}">${clearedN} / ${locs.length} nettoyées</span>
                 </div>
                 <div style="display:flex;flex-wrap:wrap;gap:6px;">
                   ${locs.map(locName => {
                     const info = locByKey[locName] || {};
-                    const cleared = info.cleared || info.done;
+                    const cleared = Boolean(info.cleared || info.done);
+                    const partial = !cleared && Boolean((info.hits || 0) > 0 || info.discovered || (info.enterprise && info.enterprise.hit));
+                    const missingItems = (info.items || []).filter(it => !it.taken && it.item && !/^[0-9a-f]{8}$/i.test(String(it.item))).map(it => it.item);
                     const clean = String(locName).replace(/^(compound|front)/i, '').replace(/([a-z])([A-Z])/g, '$1 $2');
-                    return `<span class="badge ${cleared ? 'b-done' : 'b-muted'}">${cleared ? '✅' : '•'} ${esc(info.label || clean)}</span>`;
+                    const lbl = info.label || info.mapName || clean;
+                    const tip = cleared
+                      ? 'Planque nettoyée à 100 % dans ta save PS5 — clique pour voir sur la carte'
+                      : (partial
+                          ? ('Entamée — ' + (missingItems.length ? 'Manque : ' + missingItems.join(', ') : (info.state || 'Objets de valeur restants')) + ' — clique pour voir sur la carte')
+                          : 'Pas encore nettoyée — clique pour voir sur la carte');
+                    const bCls = cleared ? 'b-done' : (partial ? 'b-prog' : 'b-muted');
+                    const icon = cleared ? '✅' : (partial ? '🔄' : '•');
+                    return `<button class="badge ${bCls}" data-jump-op="${esc(info.mapName || lbl)}" title="${esc(tip)}" style="cursor:pointer;border:1px solid transparent;">${icon} ${esc(lbl)}${partial ? ' (butin restant)' : ''}</button>`;
                   }).join('')}
                 </div>
               </div>
@@ -2656,6 +2671,15 @@
           STATE.tab = 'map';
           render();
           setTimeout(() => { window.LeonidaMap?.jumpToCard?.(cardLabel); }, 260);
+        };
+      });
+      document.querySelectorAll('[data-jump-op]').forEach(el => {
+        el.onclick = () => {
+          const opName = el.dataset.jumpOp;
+          STATE.tab = 'map';
+          window.LeonidaMap?.focusCategory?.('operations');
+          render();
+          setTimeout(() => { window.LeonidaMap?.jumpToPlace?.(opName); }, 260);
         };
       });
       document.querySelectorAll('[data-trst]').forEach(el => {

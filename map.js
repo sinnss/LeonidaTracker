@@ -1602,8 +1602,13 @@ window.LeonidaMap = (() => {
       extraTip = '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">💡 <b>Casse de Wyman :</b> scanne la pièce avec WAiNK puis paie la restauration via BuckMe (récompense finale : ’72 Deviant).</div>';
     } else if (p.catId === 'easter-eggs') {
       extraTip = '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">💡 <b>Easter Egg :</b> découvrir un événement étrange valide aussi le trophée <i>The Truth is Out There</i> !</div>';
+    } else if (p.catId === 'labs') {
+      extraTip = '<div style="font-size:11px;color:#fde68a;margin-top:6px;">🧪 <b>Labos Kitty Litter (Tyrone — Spin on This) :</b> GTA VI ne stocke pas chaque labo individuellement en clair dans <code>memory.dat</code>. Coche-le en 1 clic ou avec <b>Espace</b> (« ⚡ Fait → Suivant ») dès que tu le détruis !</div>';
     } else if (p.catId === 'standouts') {
       extraTip = '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">💡 <b>Véhicule rare :</b> scanne-le avec WAiNK (200 véhicules requis pour le 100 %) ou gare-le au garage !</div>';
+    }
+    if (!saveBadge && p.catId !== 'custom' && !M.catStatsCache[p.catId]?.synced) {
+      extraTip = '<div style="font-size:11px;color:var(--muted);margin-top:6px;">✋ <b>Suivi manuel :</b> cette catégorie n’est pas détaillée lieu par lieu dans la save PS5 — coche avec <b>Espace</b>.</div>' + extraTip;
     }
 
     box.style.display = 'block';
