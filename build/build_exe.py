@@ -7,7 +7,7 @@ import zlib
 import zipfile
 from pathlib import Path
 
-APP_VERSION = '3.1.0'
+APP_VERSION = '3.1.1'
 BUILD_VERSION = f'{APP_VERSION}-sg1.62.0'
 TRACKER_DIR = Path(__file__).resolve().parent.parent
 SG_APP_DIR = (

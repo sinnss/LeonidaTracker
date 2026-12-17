@@ -288,10 +288,16 @@
       display: flex;
       gap: 8px;
       overflow-x: auto;
-      padding-bottom: 6px;
+      padding-bottom: 8px;
       margin-bottom: 16px;
       border-bottom: 1px solid var(--border);
+      scrollbar-width: thin;
+      scrollbar-color: rgba(148, 163, 184, 0.35) rgba(15, 23, 42, 0.35);
     }
+    .tabs::-webkit-scrollbar { height: 7px; }
+    .tabs::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.45); border-radius: 999px; }
+    .tabs::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 999px; }
+    .tabs::-webkit-scrollbar-thumb:hover { background: rgba(56, 232, 255, 0.55); }
     .tab {
       background: transparent;
       color: var(--muted);
@@ -1227,6 +1233,7 @@
       vehFilter: 'all',    // 'all' | 'lucia' | 'jason' | 'shared'
       planMode: _initCfg.planSortMode || 'pct',     // 'pct' | 'easy_challenges' | 'quick_wins'
       exploreNoSave: false,
+      tabsScrollLeft: 0,
     };
 
     const $ = (sel) => document.querySelector(sel);
@@ -2605,6 +2612,10 @@
       const showGlobalFilter = ['checklist', 'challenges', 'activities', 'collectibles'].includes(STATE.tab);
       const showToolbar = !['map', 'ps5', 'planner', 'hub', 'charts', 'cheats', 'world'].includes(STATE.tab);
 
+      // Preserve horizontal scroll position of the tabs bar across re-renders!
+      const prevTabsEl = document.querySelector('nav.tabs');
+      if (prevTabsEl) STATE.tabsScrollLeft = prevTabsEl.scrollLeft;
+
       $('#app').innerHTML = `
         ${renderHero(r)}
         ${window.LeonidaProTips ? window.LeonidaProTips.renderSmartAlertBanner(r) : ''}
@@ -2624,6 +2635,19 @@
         </div>` : ''}
         <section>${content}</section>
       `;
+
+      const newTabsEl = document.querySelector('nav.tabs');
+      if (newTabsEl) {
+        newTabsEl.scrollLeft = STATE.tabsScrollLeft || 0;
+        newTabsEl.addEventListener('scroll', () => { STATE.tabsScrollLeft = newTabsEl.scrollLeft; }, { passive: true });
+        newTabsEl.addEventListener('wheel', (e) => {
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+            e.preventDefault();
+            newTabsEl.scrollLeft += e.deltaY;
+            STATE.tabsScrollLeft = newTabsEl.scrollLeft;
+          }
+        }, { passive: false });
+      }
 
       if (STATE.tab === 'map') {
         window.LeonidaMap.mount(document.getElementById('map-host'), r.playerPosition, r.mapSync);

@@ -197,6 +197,7 @@ window.LeonidaMap = (() => {
     fullscreen: false,
     theme: localStorage.getItem(THEME_KEY) || 'ps5',
     catSearch: '',
+    groupOpenState: {}, // preserves every <details> open/closed state in Calques & Lieux
     selectedPin: null,
     hoveredPin: null,
     playerPos: null,
@@ -1966,6 +1967,9 @@ window.LeonidaMap = (() => {
   function renderSidebar() {
     const side = document.getElementById('map-sidebar-list');
     if (!side || !M.places) return;
+    const prevSideScroll = side.scrollTop;
+    const parentScrollEl = side.closest('.map-sidebar');
+    const prevParentScroll = parentScrollEl ? parentScrollEl.scrollTop : 0;
     const q = M.catSearch.trim().toLowerCase();
     const ptsMap = M.places.pts || {};
 
@@ -2001,9 +2005,10 @@ window.LeonidaMap = (() => {
       });
       if (!cats.length) return '';
       const activeCount = cats.filter(c => M.enabled.has(c.id)).length;
-      const openByDefault = Boolean(q) || activeCount > 0 || ['collectibles', 'stunts', 'activities', 'crime'].includes(g.id);
+      const defaultOpen = activeCount > 0 || ['collectibles', 'stunts', 'activities', 'crime'].includes(g.id);
+      const isOpen = Boolean(q) || (Object.prototype.hasOwnProperty.call(M.groupOpenState, g.id) ? M.groupOpenState[g.id] : defaultOpen);
       return `
-        <details class="map-grp" ${openByDefault ? 'open' : ''}>
+        <details class="map-grp" data-mgroup="${esc(g.id)}" ${isOpen ? 'open' : ''}>
           <summary>
             <span>${esc(M.meta.groupsFr[g.id] || g.name)}</span>
             <span class="badge ${activeCount ? 'b-info' : 'b-muted'}">${activeCount}/${cats.length}</span>
@@ -2036,6 +2041,16 @@ window.LeonidaMap = (() => {
     }).join('');
 
     side.innerHTML = placeHitsHtml + (groupsHtml || (placeHitsHtml ? '' : '<div style="font-size:12px;color:var(--muted);padding:12px;">Aucun calque ni lieu trouvé.</div>'));
+
+    // Restore exact scroll position & remember every group's open/closed toggle!
+    side.scrollTop = prevSideScroll;
+    if (parentScrollEl) parentScrollEl.scrollTop = prevParentScroll;
+
+    side.querySelectorAll('details[data-mgroup]').forEach(det => {
+      det.ontoggle = () => {
+        if (!M.catSearch.trim()) M.groupOpenState[det.dataset.mgroup] = det.open;
+      };
+    });
 
     side.querySelectorAll('[data-hit]').forEach(btn => {
       btn.onclick = () => {
