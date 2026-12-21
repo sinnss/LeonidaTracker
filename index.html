@@ -2036,27 +2036,6 @@
               <span>🃏 Toutes les Cartes à collectionner (${foundCards} / ${totalCards} • ${sets.length} sets)</span>
               <button class="btn btn-primary" data-openmap="cards" style="padding:6px 12px;font-size:12px;">🗺️ Voir les 482 cartes sur la carte</button>
             </div>
-            ${quickNext.length ? `
-          <div class="card" style="margin-bottom:14px;border-color:rgba(56,232,255,0.4);background:linear-gradient(135deg,rgba(56,232,255,0.10),var(--card) 65%);">
-            <div style="font-size:15px;font-weight:900;margin-bottom:8px;">⚡ Tes prochains trophées les plus rapides à débloquer maintenant</div>
-            <div class="grid-3">
-              ${quickNext.slice(0, 6).map(qn => `
-                <div class="row-card" style="padding:10px 12px;border-left:3px solid var(--cyan);">
-                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
-                    <span class="badge b-info" style="font-size:11px;">${esc(qn.speedTag)}</span>
-                    ${qn.detail ? `<span style="font-size:11.5px;font-weight:800;color:var(--cyan);">${fmtNum(qn.detail.value)} / ${fmtNum(qn.detail.of)}</span>` : ''}
-                  </div>
-                  <div style="font-weight:800;font-size:13.5px;">${esc(qn.name)}</div>
-                  <div style="font-size:12px;color:var(--muted);margin:4px 0 6px;">${esc(qn.reason)}</div>
-                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                    ${qn.mapCat ? `<button class="map-link-btn" style="margin:0;padding:4px 9px;font-size:11px;" data-openmap="${esc(qn.mapCat)}">📍 Carte</button>` : ''}
-                    ${qn.tabLink && qn.tabLink !== 'map' ? `<button class="btn" style="padding:4px 9px;font-size:11px;" data-jump="${esc(qn.tabLink)}">🔗 Onglet</button>` : ''}
-                  </div>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-        ` : ''}
 
         <div class="sub-tabs" style="margin-bottom:10px;">
               <button class="pill ${STATE.cardSetFilter === 'all' ? 'active' : ''}" data-cardset="all">🌟 Tous les sets (${foundCards}/${totalCards})</button>
@@ -2115,6 +2094,15 @@
       const sum = r.trophies?.summary || {};
       const awards = r.trophies?.awards;
       const q = STATE.search.trim().toLowerCase();
+      const I18N = window.LeonidaI18n;
+      const trName = (t) => I18N?.trophyName ? I18N.trophyName(t) : (t.nameFr || t.name);
+      const trSub = (t) => I18N?.trophySubName ? I18N.trophySubName(t) : '';
+      const trReq = (t) => I18N?.trophyReq ? I18N.trophyReq(t) : (t.reqFr || t.req);
+      const trTip = (t) => I18N?.trophyTip ? I18N.trophyTip(t) : (t.tipFr || '');
+      const trCat = (cat, cn) => I18N?.trophyCat ? I18N.trophyCat(cat, cn) : (cat || 'Divers');
+      const trReason = (qn) => I18N?.trophyReason ? I18N.trophyReason(qn) : (qn.reason || '');
+      const platTrophy = trs.find(t => t.id === 'vice_got_a_price');
+      const platTitle = platTrophy ? trName(platTrophy) : "C'est le prix de Vice City !";
 
       const isObtained = (t) => t.state === 'done' || MANUAL_TROPHIES.has(t.id);
       const isInProgress = (t) => !isObtained(t) && t.state === 'partial';
@@ -2145,7 +2133,11 @@
         if (STATE.trophyStatus === 'partial' && !isInProgress(t)) return false;
         if (STATE.trophyStatus === 'todo' && done) return false;
         if (STATE.trophyStatus === 'unknown' && !isUnknownSave(t)) return false;
-        if (q && !`${t.name} ${t.reqFr || t.req} ${t.tipFr || ''} ${t.category || ''}`.toLowerCase().includes(q)) return false;
+        if (q) {
+          const allNames = Object.values(t.names || {}).join(' ');
+          const hay = `${t.name} ${t.nameFr || ''} ${t.nameEn || ''} ${allNames} ${t.reqFr || ''} ${t.reqEn || ''} ${t.req || ''} ${t.tipFr || ''} ${t.tipEn || ''} ${t.category || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
         return true;
       });
 
@@ -2168,7 +2160,7 @@
         <div class="card" style="margin-bottom:14px;background:linear-gradient(140deg,rgba(167,139,250,0.16),var(--card) 58%);border-color:rgba(167,139,250,0.36);">
           <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px;">
             <div>
-              <div style="font-size:18px;font-weight:900;">🏆 QG Platine — Vice Got a Price!</div>
+              <div style="font-size:18px;font-weight:900;">🏆 QG Platine — ${esc(platTitle)}</div>
               <div style="font-size:12.5px;color:var(--muted);margin-top:3px;">
                 <b style="color:#86efac;">✅ ${totalObtained} obtenus (PS5)</b> •
                 <b style="color:var(--cyan);">🔄 ${totalPartial} en cours</b> •
@@ -2193,20 +2185,23 @@
           <div class="card" style="margin-bottom:14px;border-color:rgba(56,232,255,0.4);background:linear-gradient(135deg,rgba(56,232,255,0.10),var(--card) 65%);">
             <div style="font-size:15px;font-weight:900;margin-bottom:8px;">⚡ Tes prochains trophées les plus rapides à débloquer maintenant</div>
             <div class="grid-3">
-              ${quickNext.slice(0, 6).map(qn => `
+              ${quickNext.slice(0, 6).map(qn => {
+                const qSub = trSub(qn);
+                return `
                 <div class="row-card" style="padding:10px 12px;border-left:3px solid var(--cyan);">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
                     <span class="badge b-info" style="font-size:11px;">${esc(qn.speedTag)}</span>
                     ${qn.detail ? `<span style="font-size:11.5px;font-weight:800;color:var(--cyan);">${fmtNum(qn.detail.value)} / ${fmtNum(qn.detail.of)}</span>` : ''}
                   </div>
-                  <div style="font-weight:800;font-size:13.5px;">${esc(qn.name)}</div>
-                  <div style="font-size:12px;color:var(--muted);margin:4px 0 6px;">${esc(qn.reason)}</div>
+                  <div style="font-weight:800;font-size:13.5px;">${esc(trName(qn))}${qSub ? ` <span style="font-size:11px;font-weight:600;color:var(--muted);">(${esc(qSub)})</span>` : ''}</div>
+                  <div style="font-size:12px;color:var(--muted);margin:4px 0 6px;">${esc(trReason(qn))}</div>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;">
                     ${qn.mapCat ? `<button class="map-link-btn" style="margin:0;padding:4px 9px;font-size:11px;" data-openmap="${esc(qn.mapCat)}">📍 Carte</button>` : ''}
                     ${qn.tabLink && qn.tabLink !== 'map' ? `<button class="btn" style="padding:4px 9px;font-size:11px;" data-jump="${esc(qn.tabLink)}">🔗 Onglet</button>` : ''}
                   </div>
                 </div>
-              `).join('')}
+              `;
+              }).join('')}
             </div>
           </div>
         ` : ''}
@@ -2227,7 +2222,7 @@
           <button class="pill ${STATE.trophyGrade==='bronze'?'active':''}" data-grade="bronze">🥉 Bronze (${sum.byGrade?.bronze ?? 46})</button>
         </div>
         <div class="sub-tabs">
-          ${cats.map(c => `<button class="pill ${STATE.trophyCat===c?'active':''}" data-tcat="${esc(c)}">${c === 'all' ? 'Toutes catégories' : esc(c)}</button>`).join('')}
+          ${cats.map(c => `<button class="pill ${STATE.trophyCat===c?'active':''}" data-tcat="${esc(c)}">${c === 'all' ? 'Toutes catégories' : esc(trCat(c))}</button>`).join('')}
         </div>
 
         ${sortedFiltered.length ? `
@@ -2237,6 +2232,10 @@
               const manualOn = MANUAL_TROPHIES.has(t.id);
               const autoDone = t.state === 'done';
               const done = autoDone || manualOn;
+              const mainName = trName(t);
+              const subName = trSub(t);
+              const reqTxt = trReq(t);
+              const tipTxt = trTip(t);
               let borderCol = 'rgba(245,158,11,0.55)';
               let statusBanner = '<div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;background:rgba(245,158,11,0.16);border:1px solid rgba(245,158,11,0.45);color:#fde68a;font-size:12px;font-weight:800;">❓ À VÉRIFIER SUR PS5 (action unique)</div>';
               let barHtml = '';
@@ -2266,14 +2265,14 @@
                   </div>
                   <div class="row-top">
                     <div>
-                      <div class="row-title">${esc(t.name)} ${t.hidden ? '<span class="badge b-muted" style="margin-left:4px;">Caché</span>' : ''}</div>
-                      <div class="row-orig">${esc(t.category || 'Divers')}</div>
-                      <div class="item-desc" style="color:var(--text);margin-top:4px;">${esc(t.reqFr || t.req)}</div>
+                      <div class="row-title">${esc(mainName)} ${t.hidden ? '<span class="badge b-muted" style="margin-left:4px;">Caché</span>' : ''}</div>
+                      <div class="row-orig">${esc(trCat(t.category || 'Divers', t.categoryNames))}${subName ? ` • <span style="opacity:0.8;">VO : ${esc(subName)}</span>` : ''}</div>
+                      <div class="item-desc" style="color:var(--text);margin-top:4px;">${esc(reqTxt)}</div>
                     </div>
                   </div>
                   ${barHtml}
                   ${t.missingHint ? `<div style="margin-top:6px;padding:6px 10px;border-radius:8px;background:rgba(56,232,255,0.10);border:1px solid rgba(56,232,255,0.3);font-size:12px;color:#bae6fd;"><b>🎯 Ce qu’il manque :</b> ${esc(t.missingHint)}</div>` : ''}
-                  ${t.tipFr ? `<div class="tip-box"><b>💡 Astuce Platine :</b> ${esc(t.tipFr)}</div>` : ''}
+                  ${tipTxt ? `<div class="tip-box"><b>💡 Astuce Platine :</b> ${esc(tipTxt)}</div>` : ''}
                   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
                     ${!autoDone ? `<button class="btn ${manualOn ? '' : 'btn-primary'}" style="padding:5px 11px;font-size:11.5px;" data-tr-toggle="${esc(t.id)}">${manualOn ? '↩️ Marquer non obtenu' : '✅ Je l’ai déjà sur PS5'}</button>` : ''}
                     ${t.mapCat ? `<button class="map-link-btn" style="margin:0;" data-openmap="${esc(t.mapCat)}">📍 Voir sur la carte</button>` : ''}
@@ -2846,6 +2845,9 @@
       langSel.value = window.LeonidaI18n.getLang();
       langSel.onchange = (e) => window.LeonidaI18n.setLang(e.target.value);
     }
+    window.addEventListener('leonida:lang-changed', () => {
+      if (STATE.report && STATE.tab !== 'map') render();
+    });
     window.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();

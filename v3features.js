@@ -349,7 +349,7 @@ window.LeonidaV3 = (() => {
                 ${e.newTrophies.length ? `
                   <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                     <span style="font-size:12px;font-weight:800;color:#ddd6fe;">🎉 Trophées débloqués :</span>
-                    ${e.newTrophies.map(tr => `<span class="badge b-done">${gradeIco[tr.grade] || '🏆'} ${esc(tr.name)}</span>`).join('')}
+                    ${e.newTrophies.map(tr => `<span class="badge b-done">${gradeIco[tr.grade] || '🏆'} ${esc(window.LeonidaI18n?.trophyName ? window.LeonidaI18n.trophyName(tr) : (tr.nameFr || tr.name))}</span>`).join('')}
                   </div>
                 ` : ''}
               </div>
@@ -651,10 +651,14 @@ window.LeonidaV3 = (() => {
     const money = r.meta?.totalMoney;
 
     // Build simple 1-at-a-time "DO THIS NOW" suggestions!
+    const trName = (t) => window.LeonidaI18n?.trophyName ? window.LeonidaI18n.trophyName(t) : (t.nameFr || t.name);
+    const trReq = (t) => window.LeonidaI18n?.trophyReq ? window.LeonidaI18n.trophyReq(t) : (t.reqFr || t.req);
+    const trTip = (t) => window.LeonidaI18n?.trophyTip ? window.LeonidaI18n.trophyTip(t) : (t.tipFr || '');
+    const trReason = (q) => window.LeonidaI18n?.trophyReason ? window.LeonidaI18n.trophyReason(q) : (q.reason || '');
     const quick = (r.trophies?.quickNext || []).map(q => ({
       badge: '🏆 TROPHÉE FACILE',
-      title: q.name,
-      explain: q.reason || 'Fais juste cette action dans le jeu pour gagner le trophée !',
+      title: trName(q),
+      explain: trReason(q) || 'Fais juste cette action dans le jeu pour gagner le trophée !',
       how: q.speedTag || 'Rapide',
       mapCat: q.mapCat,
       tab: q.tabLink,
@@ -682,10 +686,10 @@ window.LeonidaV3 = (() => {
             <div class="card" style="padding:14px 16px;border-left:5px solid #38e8ff;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                 <div>
-                  <div style="font-size:17px;font-weight:900;">${idx + 1}. ${esc(t.name)}</div>
-                  <div style="font-size:14px;color:var(--text);margin-top:4px;">👉 <b>Ce qu’il faut faire :</b> ${esc(t.reqFr || t.req)}</div>
+                  <div style="font-size:17px;font-weight:900;">${idx + 1}. ${esc(trName(t))}</div>
+                  <div style="font-size:14px;color:var(--text);margin-top:4px;">👉 <b>Ce qu’il faut faire :</b> ${esc(trReq(t))}</div>
                   ${t.missingHint ? `<div style="font-size:13.5px;color:#67e8f9;margin-top:4px;">📊 ${esc(t.missingHint)}</div>` : ''}
-                  ${t.tipFr ? `<div style="font-size:13px;color:#fde68a;margin-top:4px;">💡 <b>Astuce simple :</b> ${esc(t.tipFr)}</div>` : ''}
+                  ${trTip(t) ? `<div style="font-size:13px;color:#fde68a;margin-top:4px;">💡 <b>Astuce simple :</b> ${esc(trTip(t))}</div>` : ''}
                 </div>
                 ${t.mapCat ? `<button class="btn btn-primary" data-tvf-map="${esc(t.mapCat)}" style="padding:10px 16px;font-size:13.5px;">🗺️ Voir où c’est</button>` : ''}
               </div>

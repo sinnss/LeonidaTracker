@@ -751,7 +751,7 @@ window.LeonidaV4 = (() => {
             ${quick.map(q => `
               <div style="padding:7px 9px;border-radius:8px;background:rgba(255,255,255,0.04);border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:6px;">
                 <div style="min-width:0;">
-                  <div style="font-weight:800;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(q.name)}</div>
+                  <div style="font-weight:800;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(window.LeonidaI18n?.trophyName ? window.LeonidaI18n.trophyName(q) : (q.nameFr || q.name))}</div>
                   <div style="font-size:11px;color:var(--muted);">${esc(q.speedTag)}</div>
                 </div>
                 ${q.mapCat ? `<button class="btn" data-cmap="${esc(q.mapCat)}" style="padding:3px 8px;font-size:11px;">📍</button>` : ''}

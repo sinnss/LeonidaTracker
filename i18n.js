@@ -228,6 +228,28 @@ window.LeonidaI18n = (() => {
     '↻ Vérifier': ['↻ Check', '↻ Comprobar', '↻ Prüfen', '↻ Verifica', '↻ Verificar', '↻ Kontrol et'],
     '🪄 Assistant de 1er lancement': ['🪄 First-Launch Setup Wizard', '🪄 Asistente de inicio', '🪄 Einrichtungsassistent', '🪄 Configurazione guidata', '🪄 Assistente de início', '🪄 İlk Kurulum Sihirbazı'],
     "🪄 Lancer l'assistant": ['🪄 Launch Wizard', '🪄 Abrir asistente', '🪄 Assistent starten', '🪄 Avvia guida', '🪄 Abrir assistente', '🪄 Sihirbazı Başlat'],
+
+    // Trophies HQ UI labels
+    'Tous grades': ['All grades', 'Todos los grados', 'Alle Grade', 'Tutti i gradi', 'Todos os graus', 'Tüm dereceler'],
+    'Toutes catégories': ['All categories', 'Todas las categorías', 'Alle Kategorien', 'Tutte le categorie', 'Todas as categorias', 'Tüm kategoriler'],
+    'Caché': ['Hidden', 'Oculto', 'Versteckt', 'Nascosto', 'Oculto', 'Gizli'],
+    '💡 Astuce Platine :': ['💡 Platinum Tip:', '💡 Consejo Platino:', '💡 Platin-Tipp:', '💡 Consiglio Platino:', '💡 Dica Platina:', '💡 Platin İpucu:'],
+    '🎯 Ce qu’il manque :': ['🎯 What’s missing:', '🎯 Qué falta:', '🎯 Was fehlt:', '🎯 Cosa manca:', '🎯 O que falta:', '🎯 Eksik olan:'],
+    '📍 Voir sur la carte': ['📍 View on Map', '📍 Ver en el mapa', '📍 Auf Karte zeigen', '📍 Vedi sulla mappa', '📍 Ver no mapa', '📍 Haritada gör'],
+    '🔗 Ouvrir onglet': ['🔗 Open Tab', '🔗 Abrir pestaña', '🔗 Tab öffnen', '🔗 Apri scheda', '🔗 Abrir aba', '🔗 Sekmeyi aç'],
+    '📍 Carte': ['📍 Map', '📍 Mapa', '📍 Karte', '📍 Mappa', '📍 Mapa', '📍 Harita'],
+    '🔗 Onglet': ['🔗 Tab', '🔗 Pestaña', '🔗 Tab', '🔗 Scheda', '🔗 Aba', '🔗 Sekme'],
+    '⚡ Tes prochains trophées les plus rapides à débloquer maintenant': [
+      '⚡ Fastest Trophies You Can Unlock Next',
+      '⚡ Trofeos más rápidos que puedes desbloquear ahora',
+      '⚡ Schnellste nächste Trophäen',
+      '⚡ Trofei più veloci da sbloccare ora',
+      '⚡ Próximos troféus mais rápidos',
+      '⚡ Şimdi Açabileceğin En Hızlı Kupalar',
+    ],
+    'Aucun trophée trouvé avec ces filtres.': ['No trophies found with these filters.', 'No se encontraron trofeos con estos filtros.', 'Keine Trophäen mit diesen Filtern gefunden.', 'Nessun trofeo trovato con questi filtri.', 'Nenhum troféu encontrado com estes filtros.', 'Bu filtrelerle kupa bulunamadı.'],
+    '✅ Je l’ai déjà sur PS5': ['✅ I already have it on PS5', '✅ Ya lo tengo en PS5', '✅ Habe ich schon auf PS5', '✅ Ce l’ho già su PS5', '✅ Já tenho no PS5', '✅ PS5’te zaten açtım'],
+    '↩️ Marquer non obtenu': ['↩️ Mark as not obtained', '↩️ Marcar como pendiente', '↩️ Als offen markieren', '↩️ Segna come mancante', '↩️ Marcar como pendente', '↩️ Alınmadı olarak işaretle'],
   };
 
   const LANG_IDX = { en: 0, es: 1, de: 2, it: 3, pt: 4, tr: 5 };
@@ -323,8 +345,66 @@ window.LeonidaI18n = (() => {
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
+  function trophyName(tr) {
+    if (!tr) return '';
+    if (typeof tr === 'string') return tr;
+    const names = tr.names || {};
+    return names[curLang] || (curLang === 'en' ? (tr.nameEn || tr.name) : (tr.nameFr || tr.name)) || tr.name || '';
+  }
+
+  function trophySubName(tr) {
+    if (!tr || typeof tr === 'string') return '';
+    const main = trophyName(tr);
+    const en = tr.nameEn || tr.name || '';
+    if (curLang !== 'en' && en && en.toLowerCase() !== main.toLowerCase()) return en;
+    return '';
+  }
+
+  function trophyReq(tr) {
+    if (!tr) return '';
+    if (curLang === 'fr') return tr.reqFr || tr.reqEn || tr.req || '';
+    return tr.reqEn || tr.reqFr || tr.req || '';
+  }
+
+  function trophyTip(tr) {
+    if (!tr) return '';
+    if (curLang === 'fr') return tr.tipFr || tr.tipEn || '';
+    return tr.tipEn || tr.tipFr || '';
+  }
+
+  function trophyReason(qn) {
+    if (!qn) return '';
+    if (curLang === 'fr') return qn.reason || qn.reasonEn || '';
+    return qn.reasonEn || qn.reason || '';
+  }
+
+  const TROPHY_CAT_MAP = {
+    'Platine': { fr: 'Platine', en: 'Platinum', es: 'Platino', de: 'Platin', it: 'Platino', pt: 'Platina', tr: 'Platin' },
+    'Histoire': { fr: 'Histoire', en: 'Story', es: 'Historia', de: 'Story', it: 'Storia', pt: 'História', tr: 'Hikâye' },
+    '100 %': { fr: '100 %', en: '100%', es: '100 %', de: '100%', it: '100%', pt: '100%', tr: '%100' },
+    'Exploration': { fr: 'Exploration', en: 'Exploration', es: 'Exploración', de: 'Erkundung', it: 'Esplorazione', pt: 'Exploração', tr: 'Keşif' },
+    'Activités': { fr: 'Activités', en: 'Activities', es: 'Actividades', de: 'Aktivitäten', it: 'Attività', pt: 'Atividades', tr: 'Aktiviteler' },
+    'Missions annexes': { fr: 'Missions annexes', en: 'Side Missions', es: 'Misiones secundarias', de: 'Nebenmissionen', it: 'Missioni secondarie', pt: 'Missões secundárias', tr: 'Yan Görevler' },
+    'Défis': { fr: 'Défis', en: 'Challenges', es: 'Desafíos', de: 'Herausforderungen', it: 'Sfide', pt: 'Desafios', tr: 'Mücadeleler' },
+    'Action': { fr: 'Action', en: 'Action', es: 'Acción', de: 'Action', it: 'Azione', pt: 'Ação', tr: 'Aksiyon' },
+    'Crime': { fr: 'Crime', en: 'Crime', es: 'Crimen', de: 'Verbrechen', it: 'Crimine', pt: 'Crime', tr: 'Suç' },
+    'Shopping': { fr: 'Shopping', en: 'Shopping', es: 'Compras', de: 'Shopping', it: 'Shopping', pt: 'Compras', tr: 'Alışveriş' },
+    'Divers': { fr: 'Divers', en: 'Misc', es: 'Varios', de: 'Sonstiges', it: 'Varie', pt: 'Diversos', tr: 'Diğer' },
+  };
+
+  function trophyCat(cat, catNames) {
+    if (!cat) return '';
+    if (catNames && catNames[curLang]) return catNames[curLang];
+    const row = TROPHY_CAT_MAP[cat];
+    return (row && row[curLang]) || cat;
+  }
+
   load();
   window.addEventListener('DOMContentLoaded', startObserver);
 
-  return { LANGS, getLang, setLang, t, applyDOM: () => walkAndTranslate(document.body) };
+  return {
+    LANGS, getLang, setLang, t,
+    applyDOM: () => walkAndTranslate(document.body),
+    trophyName, trophySubName, trophyReq, trophyTip, trophyReason, trophyCat,
+  };
 })();

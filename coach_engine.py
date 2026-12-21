@@ -473,9 +473,13 @@ def _extract_trophies(report: dict):
         for t in (report['trophies'].get('trophies') or []):
             done = t.get('state') == 'done'
             pct = 100.0 if done else float(t.get('percent') or (50.0 if t.get('state') == 'partial' else 0.0))
+            title_en = t.get('nameEn') or t.get('name') or t.get('id')
+            title_fr = t.get('nameFr') or title_en
             out.append({
                 'id': t.get('id'),
-                'titleFr': t.get('name') or t.get('id'),
+                'titleFr': title_fr,
+                'titleEn': title_en,
+                'names': t.get('names') or {'fr': title_fr, 'en': title_en},
                 'grade': (t.get('grade') or 'bronze').lower(),
                 'howFr': t.get('reqFr') or t.get('req') or t.get('description') or '',
                 'tipFr': t.get('tipFr') or '',
@@ -485,11 +489,24 @@ def _extract_trophies(report: dict):
             })
     else:
         for k, g in guides.TROPHY_GUIDES.items():
+            ti = guides.TROPHY_I18N.get(k) or {}
+            names = ti.get('names') or {'fr': k, 'en': k}
+            if isinstance(g, tuple):
+                req_fr = g[1] if len(g) > 1 else ''
+                tip_fr = g[2] if len(g) > 2 else ''
+                cat = g[0] if len(g) > 0 else 'bronze'
+            else:
+                req_fr = g.get('req') or g.get('how') or ''
+                tip_fr = g.get('tip') or ''
+                cat = g.get('grade') or 'bronze'
             out.append({
-                'id': k, 'titleFr': g.get('fr') or k,
-                'grade': (g.get('grade') or 'bronze').lower(),
-                'howFr': g.get('req') or g.get('how') or '',
-                'tipFr': g.get('tip') or '',
+                'id': k,
+                'titleFr': names.get('fr') or k,
+                'titleEn': names.get('en') or k,
+                'names': names,
+                'grade': str(cat).lower(),
+                'howFr': req_fr,
+                'tipFr': tip_fr,
                 'done': False, 'state': 'todo', 'percent': 0.0,
             })
     return out
@@ -535,13 +552,17 @@ def _find_matching_trophies(q_norm: str, tokens: list, report: dict):
     clean_t = [t for t in tokens if len(t) >= 3 and t not in {'trophee', 'platine', 'debloquer', 'astuce', 'conseil', 'rapide', 'facile', 'comment', 'proche', 'bronze', 'argent', 'gold', 'silver'}]
     scored = []
     for t in all_tr:
-        title_n = _norm(t['titleFr'])
+        all_names_txt = ' '.join([t['titleFr'], t.get('titleEn') or ''] + list((t.get('names') or {}).values()))
+        title_n = _norm(all_names_txt)
         title_w = set(title_n.split())
-        hay = _norm(f"{t['titleFr']} {t['howFr']} {t['tipFr']}")
+        hay = _norm(f"{all_names_txt} {t['howFr']} {t['tipFr']}")
         hay_w = set(hay.split())
         score = 0
-        if title_n and len(title_n) >= 4 and title_n in q_norm:
-            score += 24
+        for nm in (t['titleFr'], t.get('titleEn') or ''):
+            nm_n = _norm(nm)
+            if nm_n and len(nm_n) >= 4 and nm_n in q_norm:
+                score += 28
+                break
         for tok in clean_t:
             tm = _tok_match(tok, title_n, title_w)
             if tm:

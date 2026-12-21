@@ -1388,6 +1388,13 @@ def build_report(save_path: Path, meta: dict):
             t2['tipFr'] = ''
             t2['mapCat'] = None
             t2['tabLink'] = None
+        t_i18n = guides.TROPHY_I18N.get(tid) or {}
+        t2['nameEn'] = t2.get('name') or tid
+        t2['names'] = dict(t_i18n.get('names') or {'fr': t2['nameEn'], 'en': t2['nameEn']})
+        t2['nameFr'] = t2['names'].get('fr') or t2['nameEn']
+        t2['reqEn'] = t_i18n.get('reqEn') or t2.get('req') or ''
+        t2['tipEn'] = t_i18n.get('tipEn') or ''
+        t2['categoryNames'] = guides.TROPHY_CAT_I18N.get(t2['category'], {'fr': t2['category'], 'en': t2['category']})
 
         # 1. Fix inaccurate Save Garage counters for specific trophies
         if tid == 'top_fun' and drones_items:
@@ -1517,18 +1524,21 @@ def build_report(save_path: Path, meta: dict):
             t2['state'] = 'done' if aw_done >= 54 else ('partial' if aw_done > 0 else 'none')
             t2['detail'] = {'value': aw_done, 'of': 54, 'unit': 'count'}
 
-    # Smart "Next Fastest Trophies" recommendations (ranks closest progress + 2-minute quick wins!)
+    # Smart "Next Fastest Trophies" recommendations (ranks closest progress + verified quick wins!)
     quick_win_meta = {
-        'in_the_beginning': (92, '⚡ 30 secondes', 'Commande un cocktail au bar face à Ocean Beach'),
-        'bad_luck_i_guess': (88, '⚡ 1 minute', 'Échoue 1 fois puis réussis au 2e essai'),
-        'ten_pin': (86, '⚡ 1 minute', 'Élimine une cible en attaque de mêlée depuis une moto/voiture'),
-        'gunslinger': (84, '⚡ 2 minutes', 'Aligne 5 kills en un seul Combat Focus (ex. planque de gang)'),
-        'catch_me_if_you_can': (82, '⚡ 2 minutes', 'Vole un avion de ligne prêt à décoller à VCIA'),
-        'a_classic_blitz_play': (80, '⚡ 3 minutes', 'Braque un fourgon blindé et sème la police'),
-        'sneakthief': (78, '⚡ 3 minutes', 'Vide une bijouterie silencieusement sans alarme ni témoin'),
-        'challenging_tank': (76, '⚡ 5 minutes', 'Vole un char Rhino à la base militaire et combats avec'),
-        'stick_fiddler': (85, '⚡ 5 minutes', 'Termine jusqu’au bout 1 seule borne d’arcade'),
-        'fair_game': (83, '⚡ 5 minutes', 'Chasse 1 animal unique pour Bret'),
+        'in_the_beginning': (92, '⚡ 1 minute', 'Ocean View Hotel (Ocean Beach) : monte sur le toit-terrasse et bois un cocktail face à la mer', 'Ocean View Hotel (Ocean Beach): head to the rooftop terrace bar and drink a cocktail facing the ocean'),
+        'ten_pin': (88, '⚡ 1 minute', 'À moto ou vélo sur Vice Beach : frappe 10 piétons au corps-à-corps (Carré) en moins de 60 s', 'On a bike/motorcycle at Vice Beach: kick 10 pedestrians (Square) within 60 seconds'),
+        'gunslinger': (86, '⚡ 2 minutes', 'Aligne 5 tirs à la tête en un seul Mode Concentration (ex. opération de gang)', 'Chain 5 headshots inside a single Combat Focus (e.g. gang operation)'),
+        'catch_me_if_you_can': (84, '⚡ 2 minutes', 'À VCIA : vole un gros jet à 2 étages amarré à une passerelle (E3/E4), décolle et vole 1 km', 'At VCIA: steal a 2-floor jet docked at a boarding bridge (E3/E4), take off & fly 1 km'),
+        'capital_offense': (83, '⚡ 2 minutes', 'Chap. 3+ (Key Cloner) : vole la Banshee bleue chez Sunrise Premium Autos et fonce à travers la vitrine', 'Ch. 3+ (Key Cloner): steal the blue Banshee at Sunrise Premium Autos & smash through the front window'),
+        'a_classic_blitz_play': (81, '⚡ 3 minutes', 'Achète un tuyau à Yasmani (10 000 $), ouvre le fourgon blindé au C4 et sème la police', 'Buy a tip from Yasmani ($10,000), blow open the armored truck with C4 & escape'),
+        'bad_luck_i_guess': (80, '⚡ 3 minutes', 'Chap. 3+ (Lucia SEULE) : braque le Payday Loans de Little Cuba, vide les 3 caisses et fuis 100 % à pied !', 'Ch. 3+ (Lucia SOLO): rob Little Cuba Payday Loans, empty 3 registers & escape 100% on foot!'),
+        'the_truth_is_out_there': (79, '⚡ 3 minutes', 'Kelly County après 2h du matin (SEUL) : suis les phares de la voiture vide dans les bois jusqu’à l’OVNI', 'Kelly County after 2:00 AM (SOLO): follow the vacant flashing car’s headlights into the woods to the UFO'),
+        'sneakthief': (78, '⚡ 3 minutes', 'Chap. 3+ (Snap Gun) : crochète la porte arrière d’une bijouterie, coupe l’alarme et vide le coffre sans être vu', 'Ch. 3+ (Snap Gun): lockpick a jewelry store back door, disable alarms & loot the safe undetected'),
+        'lets_go_bowling': (77, '⚡ 4 minutes', 'Kingpin Bowling (Port Gellhorn) : pille les 3 objets (montre SE, pompe billard, coffre 0300) et fuis', 'Kingpin Bowling (Port Gellhorn): loot all 3 valuables (SE watch, pool shotgun, safe 0300) & escape'),
+        'challenging_tank': (76, '⚡ 5 minutes', 'Infiltre Mile Zero Air Station (Goose Key), vole un char Rhino et détruis des véhicules militaires', 'Infiltrate Mile Zero Air Station (Goose Key), steal a Rhino tank & destroy military vehicles'),
+        'stick_fiddler': (85, '⚡ 5 minutes', 'Termine jusqu’aux crédits 1 jeu d’arcade (ex. Bang! For Your Buck à Key Lento)', 'Beat any arcade game to the end (e.g. Bang! For Your Buck at Key Lento)'),
+        'fair_game': (82, '⚡ 5 minutes', 'Traque et abats 1 animal unique (légendaire) pour Bret Vogel', 'Track and hunt 1 unique (legendary) animal for Bret Vogel'),
     }
     quick_candidates = []
     for t2 in trophies_out:
@@ -1539,6 +1549,7 @@ def build_report(save_path: Path, meta: dict):
         score = 0
         speed_tag = '🎯 En cours'
         reason = t2.get('missingHint') or t2.get('reqFr') or t2.get('req') or ''
+        reason_en = t2.get('reqEn') or t2.get('req') or reason
         pct = 0.0
         if det.get('of') and det.get('value') is not None:
             pct = min(99.0, (float(det['value']) / max(1.0, float(det['of']))) * 100.0)
@@ -1561,19 +1572,24 @@ def build_report(save_path: Path, meta: dict):
                 score = 79
                 speed_tag = '🎯 1 seule action'
         if tid in quick_win_meta:
-            q_score, q_tag, q_reason = quick_win_meta[tid]
+            q_score, q_tag, q_reason, q_reason_en = quick_win_meta[tid]
             if q_score > score:
                 score, speed_tag = q_score, q_tag
                 if not t2.get('missingHint'):
                     reason = q_reason
+                    reason_en = q_reason_en
         if score > 0:
             quick_candidates.append({
                 'id': tid,
                 'name': t2.get('name'),
+                'nameEn': t2.get('nameEn') or t2.get('name'),
+                'nameFr': t2.get('nameFr') or t2.get('name'),
+                'names': t2.get('names') or {},
                 'grade': t2.get('grade'),
                 'score': round(score, 1),
                 'speedTag': speed_tag,
                 'reason': reason,
+                'reasonEn': reason_en,
                 'mapCat': t2.get('mapCat'),
                 'tabLink': t2.get('tabLink'),
                 'detail': det if det.get('of') else None,
@@ -2320,7 +2336,7 @@ def compare_reports(rep_a: dict, rep_b: dict) -> dict:
 
     tr_a = {t['id']: t for t in ((rep_a.get('trophies') or {}).get('trophies') or [])}
     tr_b = {t['id']: t for t in ((rep_b.get('trophies') or {}).get('trophies') or [])}
-    new_trophies = [t.get('name', k) for k, t in tr_b.items() if t.get('state') == 'done' and (tr_a.get(k) or {}).get('state') != 'done']
+    new_trophies = [t.get('nameFr') or t.get('name', k) for k, t in tr_b.items() if t.get('state') == 'done' and (tr_a.get(k) or {}).get('state') != 'done']
 
     sm_a = {m.get('id', m.get('title')): m for m in ((rep_a.get('sidemissions') or {}).get('tasks') or [])}
     sm_b = {m.get('id', m.get('title')): m for m in ((rep_b.get('sidemissions') or {}).get('tasks') or [])}
@@ -2386,9 +2402,14 @@ def build_timeline_payload():
             for i in range(54):
                 if cur_aw[i] and not prev_aw[i]:
                     t_obj = trophydata.TROPHIES[i + 1]
+                    ti = guides.TROPHY_I18N.get(t_obj.id) or {}
+                    t_names = dict(ti.get('names') or {'fr': t_obj.name, 'en': t_obj.name})
                     unlocked_now.append({
                         'id': t_obj.id,
                         'name': t_obj.name,
+                        'nameEn': t_obj.name,
+                        'nameFr': t_names.get('fr') or t_obj.name,
+                        'names': t_names,
                         'grade': t_obj.grade,
                     })
                     total_unlocked_tracked += 1
@@ -2509,7 +2530,7 @@ def build_session_plan(report, minutes=60):
         est = 5 if '30 s' in tag or '1 min' in tag else (10 if 'Plus qu’1' in tag or '2 min' in tag or '3 min' in tag else 15)
         _add(
             'trophy', '🏆',
-            f"Débloquer le trophée « {qn.get('name')} »",
+            f"Débloquer le trophée « {qn.get('nameFr') or qn.get('name')} »",
             qn.get('reason') or '',
             est,
             f"Trophée ({qn.get('speedTag') or 'Platine'})",

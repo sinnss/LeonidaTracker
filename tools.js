@@ -313,10 +313,13 @@ window.TrackerTools = (() => {
         }
       }
     }
-    // 3. Trophées
+    // 3. Trophées (multilingue : cherche FR/EN/ES/DE/IT/PT/TR)
     for (const t of (report.trophies?.trophies || [])) {
-      if (`${t.name} ${t.reqFr || ''} ${t.tipFr || ''}`.toLowerCase().includes(low)) {
-        out.push({ kind: '🏅 Trophée', title: t.name, sub: t.reqFr || t.req, action: { tab: 'trophies', search: t.name, filter: 'all' } });
+      const allN = Object.values(t.names || {}).join(' ');
+      if (`${t.name} ${t.nameFr || ''} ${t.nameEn || ''} ${allN} ${t.reqFr || ''} ${t.reqEn || ''} ${t.tipFr || ''} ${t.tipEn || ''}`.toLowerCase().includes(low)) {
+        const disp = window.LeonidaI18n?.trophyName ? window.LeonidaI18n.trophyName(t) : (t.nameFr || t.name);
+        const req = window.LeonidaI18n?.trophyReq ? window.LeonidaI18n.trophyReq(t) : (t.reqFr || t.req);
+        out.push({ kind: '🏅 Trophée', title: disp, sub: req, action: { tab: 'trophies', search: disp, filter: 'all' } });
       }
     }
     // 4. Missions annexes
