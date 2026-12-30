@@ -106,7 +106,14 @@ def _get_current_version() -> str:
     ver_file = LEONIDA_HOME / 'runtime' / 'version.txt'
     if ver_file.is_file():
         return ver_file.read_text(encoding='utf-8').strip()
-    return '2.2.0-dev'
+    return '4.1.1-dev'
+
+
+def _safe_int(val, default=0):
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
 
 
 def _fetch_latest_release_info():
@@ -1268,6 +1275,26 @@ def build_report(save_path: Path, meta: dict):
     tr_awards = tr_raw.get('awards')
     aw_list = (tr_awards.get('awards') or []) if isinstance(tr_awards, dict) else []
     has_full_awards = (len(aw_list) == 54)
+
+    # Extract hidden PS5 profile award counters directly from challenges section:
+    # - Award #46 (actions_speak_louder): integer counter "$0x7f35e4f5" / 500
+    # - Award #23 (strangers_and_freaks): boolean entries "$0x7f35e4f5":true / 8
+    crim_actions_done = None
+    strangers_award_done = None
+    try:
+        ch_sec_txt = fl.Save(b).text(challenges.SEC)
+        aw_raw_recs = challenges._awards(ch_sec_txt)
+        if len(aw_raw_recs) == 54:
+            s46, e46 = aw_raw_recs[46]['rec']
+            m46 = re.search(rb'"\$0x7f35e4f5"\s*:\s*(\d+)', ch_sec_txt[s46:e46])
+            if m46:
+                crim_actions_done = int(m46.group(1))
+            s23, e23 = aw_raw_recs[23]['rec']
+            c23 = len(re.findall(rb'"\$0x7f35e4f5"\s*:\s*true\b', ch_sec_txt[s23:e23]))
+            if c23 > 0 or aw_raw_recs[23]['done']:
+                strangers_award_done = 8 if aw_raw_recs[23]['done'] else min(8, c23)
+    except Exception:
+        pass
     ck_by_key = {ln['key']: ln for ln in ck_lines}
     story_complete = bool((ck_by_key.get('story') or {}).get('done'))
     sm_story_raw = parts.get('storyMissions') or {}
@@ -1472,6 +1499,12 @@ def build_report(save_path: Path, meta: dict):
                 if sp:
                     t2['state'] = 'done' if sp[0] >= sp[1] else ('partial' if sp[0] > 0 else 'none')
                     t2['detail'] = {'value': sp[0], 'of': sp[1], 'unit': 'count'}
+            elif tid == 'actions_speak_louder' and crim_actions_done is not None:
+                t2['state'] = 'done' if crim_actions_done >= 500 else ('partial' if crim_actions_done > 0 else 'none')
+                t2['detail'] = {'value': crim_actions_done, 'of': 500, 'unit': 'count'}
+            elif tid == 'strangers_and_freaks' and strangers_award_done is not None:
+                t2['state'] = 'done' if strangers_award_done >= 8 else ('partial' if strangers_award_done > 0 else 'none')
+                t2['detail'] = {'value': strangers_award_done, 'of': 8, 'unit': 'count'}
 
         # 3. Authoritative 1-to-1 PS5 Profile Trophy Mirror (awards[0..53] == TROPHIES[1..54])
         if has_full_awards and idx >= 1 and (idx - 1) < len(aw_list):
@@ -1513,6 +1546,12 @@ def build_report(save_path: Path, meta: dict):
             elif tid == 'one_last_thing' and det.get('of'):
                 left = max(0, int(det['of']) - int(det.get('value') or 0))
                 t2['missingHint'] = f"Il reste {left} défis à valider (priorise les défis faciles dans l’onglet Défis)."
+            elif tid == 'actions_speak_louder' and det.get('of'):
+                left = max(0, int(det['of']) - int(det.get('value') or 0))
+                t2['missingHint'] = f"Il reste {left} actions qui influencent ton Profil Criminel (active la notification ATH Profil Criminel)."
+            elif tid == 'strangers_and_freaks' and det.get('of'):
+                left = max(0, int(det['of']) - int(det.get('value') or 0))
+                t2['missingHint'] = f"Plus qu’{left} série d’inconnus et détraqués à terminer !" if left == 1 else f"Il reste {left} séries d’inconnus et détraqués à terminer."
 
         trophies_out.append(t2)
 
@@ -1534,7 +1573,7 @@ def build_report(save_path: Path, meta: dict):
         'a_classic_blitz_play': (81, '⚡ 3 minutes', 'Achète un tuyau à Yasmani (10 000 $), ouvre le fourgon blindé au C4 et sème la police', 'Buy a tip from Yasmani ($10,000), blow open the armored truck with C4 & escape'),
         'bad_luck_i_guess': (80, '⚡ 3 minutes', 'Chap. 3+ (Lucia SEULE) : braque le Payday Loans de Little Cuba, vide les 3 caisses et fuis 100 % à pied !', 'Ch. 3+ (Lucia SOLO): rob Little Cuba Payday Loans, empty 3 registers & escape 100% on foot!'),
         'the_truth_is_out_there': (79, '⚡ 3 minutes', 'Kelly County après 2h du matin (SEUL) : suis les phares de la voiture vide dans les bois jusqu’à l’OVNI', 'Kelly County after 2:00 AM (SOLO): follow the vacant flashing car’s headlights into the woods to the UFO'),
-        'sneakthief': (78, '⚡ 3 minutes', 'Chap. 3+ (Snap Gun) : crochète la porte arrière d’une bijouterie, coupe l’alarme et vide le coffre sans être vu', 'Ch. 3+ (Snap Gun): lockpick a jewelry store back door, disable alarms & loot the safe undetected'),
+        'sneakthief': (78, '⚡ 3 minutes', 'Chap. 3+ (Snap Gun) : porte arrière chez Richardson (code 6815), ne touche PAS à l’alarme, vide juste le coffre sans être vu', 'Ch. 3+ (Snap Gun): back door at Richardson (code 6815), do NOT touch the alarm switch, loot only the safe undetected'),
         'lets_go_bowling': (77, '⚡ 4 minutes', 'Kingpin Bowling (Port Gellhorn) : pille les 3 objets (montre SE, pompe billard, coffre 0300) et fuis', 'Kingpin Bowling (Port Gellhorn): loot all 3 valuables (SE watch, pool shotgun, safe 0300) & escape'),
         'challenging_tank': (76, '⚡ 5 minutes', 'Infiltre Mile Zero Air Station (Goose Key), vole un char Rhino et détruis des véhicules militaires', 'Infiltrate Mile Zero Air Station (Goose Key), steal a Rhino tank & destroy military vehicles'),
         'stick_fiddler': (85, '⚡ 5 minutes', 'Termine jusqu’aux crédits 1 jeu d’arcade (ex. Bang! For Your Buck à Key Lento)', 'Beat any arcade game to the end (e.g. Bang! For Your Buck at Key Lento)'),
@@ -1556,10 +1595,13 @@ def build_report(save_path: Path, meta: dict):
             val_i = int(det['value'])
             of_i = int(det['of'])
             left = max(0, of_i - val_i)
-            if val_i > 0 and left == 1 and of_i <= 15:
+            if left == 0:
+                score = 72
+                speed_tag = '🎯 À valider en jeu'
+            elif val_i > 0 and left == 1 and of_i <= 15:
                 score = 99
                 speed_tag = '🔥 Plus qu’1 !'
-            elif val_i > 0 and left <= 2 and of_i <= 12:
+            elif val_i > 0 and 1 <= left <= 2 and of_i <= 12:
                 score = 93
                 speed_tag = f'🔥 Plus que {left} !'
             elif pct >= 70 and tid != 'a_long_road':
@@ -2113,6 +2155,11 @@ def build_report(save_path: Path, meta: dict):
         'player': {
             'characters': characters,
             'relationship': pl_raw.get('relationship'),
+            'criminalProfileActions': {
+                'done': crim_actions_done if crim_actions_done is not None else (500 if (has_full_awards and aw_list[46].get('done')) else None),
+                'of': 500,
+                'awardDone': bool(has_full_awards and aw_list[46].get('done')),
+            },
         },
         'garage': _summarize_garage(parts.get('garage')),
         'guns': _summarize_guns(parts.get('guns')),
@@ -3087,7 +3134,7 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             return
         if parsed.path == '/api/friend-card':
             qs = urllib.parse.parse_qs(parsed.query)
-            idx = int((qs.get('index') or ['0'])[0])
+            idx = _safe_int((qs.get('index') or ['0'])[0], 0)
             pseudo = (qs.get('name') or [''])[0]
             saves = discover_saves()
             if not saves:
@@ -3099,8 +3146,8 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             return
         if parsed.path == '/api/session-plan':
             qs = urllib.parse.parse_qs(parsed.query)
-            idx = int((qs.get('index') or ['0'])[0])
-            mins = int((qs.get('minutes') or ['60'])[0])
+            idx = _safe_int((qs.get('index') or ['0'])[0], 0)
+            mins = _safe_int((qs.get('minutes') or ['60'])[0], 60)
             saves = discover_saves()
             if not saves:
                 self._send_json(404, {'error': 'Aucune sauvegarde disponible.'})
@@ -3111,7 +3158,7 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             return
         if parsed.path == '/api/zones':
             qs = urllib.parse.parse_qs(parsed.query)
-            idx = int((qs.get('index') or ['0'])[0])
+            idx = _safe_int((qs.get('index') or ['0'])[0], 0)
             saves = discover_saves()
             if not saves:
                 self._send_json(404, {'error': 'Aucune sauvegarde disponible.'})
@@ -3122,7 +3169,7 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             return
         if parsed.path == '/api/deep-analytics':
             qs = urllib.parse.parse_qs(parsed.query)
-            idx = int((qs.get('index') or ['0'])[0])
+            idx = _safe_int((qs.get('index') or ['0'])[0], 0)
             saves = discover_saves()
             if not saves:
                 self._send_json(404, {'error': 'Aucune sauvegarde disponible.'})
@@ -3184,7 +3231,7 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             return
         if parsed.path == '/api/report':
             qs = urllib.parse.parse_qs(parsed.query)
-            idx = int((qs.get('index') or ['0'])[0])
+            idx = _safe_int((qs.get('index') or ['0'])[0], 0)
             saves = discover_saves()
             if not saves:
                 self._send_json(404, {'error': 'Aucune sauvegarde GTA 6 déchiffrée trouvée. Va dans l’onglet « 📡 Synchro PS5 » pour récupérer ta sauvegarde depuis ta PS5.'})
@@ -3351,7 +3398,7 @@ class TrackerHandler(http.server.BaseHTTPRequestHandler):
             st = _start_auto_update(
                 asset_url=body.get('assetUrl') or '',
                 version=body.get('version') or '',
-                expected_size=int(body.get('assetSize') or 0),
+                expected_size=_safe_int(body.get('assetSize'), 0),
             )
             self._send_json(200, st)
             return

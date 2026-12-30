@@ -255,9 +255,11 @@ window.LeonidaSettings = (() => {
             </div>
             <select id="set-defaultTab" class="set-ctl">
               <option value="checklist" ${cfg.defaultTab === 'checklist' ? 'selected' : ''}>📋 Checklist 100 %</option>
+              <option value="mega" ${cfg.defaultTab === 'mega' ? 'selected' : ''}>🚀 Labo v4.0</option>
+              <option value="hub" ${cfg.defaultTab === 'hub' ? 'selected' : ''}>⚡ Hub & Quêtes</option>
               <option value="map" ${cfg.defaultTab === 'map' ? 'selected' : ''}>🗺️ Carte de Leonida</option>
-              <option value="platinum" ${cfg.defaultTab === 'platinum' ? 'selected' : ''}>🏆 QG Platine</option>
-              <option value="evolution" ${cfg.defaultTab === 'evolution' ? 'selected' : ''}>📈 Évolution & Plan</option>
+              <option value="trophies" ${cfg.defaultTab === 'trophies' || cfg.defaultTab === 'platinum' ? 'selected' : ''}>🏆 QG Platine</option>
+              <option value="planner" ${cfg.defaultTab === 'planner' || cfg.defaultTab === 'evolution' ? 'selected' : ''}>📈 Évolution & Plan</option>
               <option value="challenges" ${cfg.defaultTab === 'challenges' ? 'selected' : ''}>🎯 Défis & Guides</option>
               <option value="ps5" ${cfg.defaultTab === 'ps5' ? 'selected' : ''}>📡 Synchro PS5</option>
             </select>

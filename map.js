@@ -2705,7 +2705,7 @@ window.LeonidaMap = (() => {
           else if (M.fullscreen) setFullscreen(false);
           return;
         }
-        if (inInput || !document.getElementById('leonida-canvas')) return;
+        if (inInput || e.ctrlKey || e.metaKey || e.altKey || !document.getElementById('leonida-canvas')) return;
         if (e.key === 'f' || e.key === 'F') setFullscreen(!M.fullscreen);
         else if (e.key === ' ' && M.selectedPin && M.selectedPin.catId !== 'custom' && typeof M._markDoneAndJumpNext === 'function') {
           e.preventDefault();

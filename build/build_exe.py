@@ -7,7 +7,7 @@ import zlib
 import zipfile
 from pathlib import Path
 
-APP_VERSION = '4.1.0'
+APP_VERSION = '4.1.1'
 BUILD_VERSION = f'{APP_VERSION}-sg1.62.0'
 TRACKER_DIR = Path(__file__).resolve().parent.parent
 SG_APP_DIR = (
@@ -376,7 +376,7 @@ namespace LeonidaTracker
                                 catch { }
                             }
                             Exception lastErr = null;
-                            for (int attempt = 0; attempt < 5; attempt++)
+                            for (int attempt = 0; attempt < 12; attempt++)
                             {
                                 try
                                 {
@@ -387,7 +387,7 @@ namespace LeonidaTracker
                                 catch (Exception ex)
                                 {
                                     lastErr = ex;
-                                    Thread.Sleep(250);
+                                    Thread.Sleep(300);
                                 }
                             }
                             if (lastErr != null) throw lastErr;
@@ -569,6 +569,15 @@ namespace LeonidaTracker
                             bool needExtract = !File.Exists(versionFile) || File.ReadAllText(versionFile).Trim() != BUILD_VERSION;
                             if (needExtract)
                             {
+                                if (IsPortOpen(TRACKER_PORT))
+                                {
+                                    splash.SetStatus("Fermeture propre de l'ancienne version...", 6);
+                                    GracefulShutdownServer();
+                                    for (int w = 0; w < 20 && IsPortOpen(TRACKER_PORT); w++)
+                                    {
+                                        Thread.Sleep(200);
+                                    }
+                                }
                                 ExtractRuntime(runtimeDir, splash.SetStatus);
                             }
 

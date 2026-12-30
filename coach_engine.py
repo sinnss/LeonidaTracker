@@ -994,6 +994,23 @@ def _single_builtin_answer(question: str, report: dict, history: list = None):
             ['Analyse complète de ma save'],
         )
 
+    # 2b. Criminal Profile exact status & /500 trophy counter
+    if report and any(w in q_norm for w in ('profil criminel', 'criminal profile', 'actions speak louder', 'actes parlent')):
+        pl = report.get('player') or {}
+        cpa = pl.get('criminalProfileActions') or {}
+        chars = pl.get('characters') or []
+        lines_out = ["🎭 **Ton Profil Criminel sur ta sauvegarde PS5 :**"]
+        if cpa.get('done') is not None:
+            done_n = int(cpa['done'])
+            left_n = max(0, 500 - done_n)
+            pct_n = round(min(100.0, done_n * 100.0 / 500.0), 1)
+            lines_out.append(f"• 🏆 Trophée **Les actes parlent d'eux-mêmes** (*Actions Speak Louder*) : **`{done_n} / 500`** actions (**{pct_n} %** — reste **{left_n}** actions)")
+        for ch in chars:
+            if ch.get('profile') is not None:
+                lines_out.append(f"• **{ch.get('name')}** : score **`{float(ch['profile']):.2f}`** *(échelle de -100 Psycho à +4 Professionnel)*")
+        lines_out.append("\n💡 **Astuce :** active **Paramètres → Interface → Notifications ATH → Profil Criminel = OUI** pour voir chaque action comptée en direct !")
+        return '\n'.join(lines_out), [{'label': '🏆 Voir dans QG Platine', 'type': 'tab', 'tab': 'trophies'}, {'label': '👤 Voir Profil', 'type': 'tab', 'tab': 'profile'}], ['Quels trophées rapides il me reste ?']
+
     # 3. Cheat codes (specific lookup OR unlocked/locked list OR activation guide)
     has_cheat_intent = any(w in tok_set for w in ('cheat', 'triche', 'code')) or any(w in q_norm for w in ('super jump', 'munitions infinies', 'rhino', 'lazer', 'bubblegum', 'nitro', 'invincible'))
     if has_cheat_intent and not any(w in tok_set for w in ('carte', 'coffre', 'zip')):

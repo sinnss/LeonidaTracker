@@ -494,6 +494,10 @@ window.LeonidaV4 = (() => {
 
     if (S.subTab === 'simulator') {
       const simLines = an.simulatorLines || [];
+      const validSimKeys = new Set(simLines.map(l => l.key));
+      for (const k of [...S.simSelected]) {
+        if (!validSimKeys.has(k)) S.simSelected.delete(k);
+      }
       const basePct = Number(an.overall || 0);
       const addedPct = simLines.filter(l => S.simSelected.has(l.key)).reduce((a, l) => a + l.gainPct, 0);
       const addedHrs = simLines.filter(l => S.simSelected.has(l.key)).reduce((a, l) => a + l.estHours, 0);

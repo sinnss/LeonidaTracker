@@ -861,7 +861,7 @@ TROPHY_GUIDES = {
     'sneakthief': (
         'Action',
         'Braquer une bijouterie sans jamais te faire repérer ni déclencher d’alarme.',
-        'Prérequis : termine la mission « Yasmani’s Jewelry Jobs » (Chap. 3) pour obtenir le Snap Gun. Va à l’arrière d’une bijouterie (ex. Richardson Jewelry & Diamonds à Vice City), crochète la porte arrière silencieusement au Snap Gun (ne la défonce surtout pas !), récupère le code du coffre sur la note dans l’arrière-boutique, désactive alarmes/caméras sur le panneau de sécurité, vide le coffre et sors discrètement.',
+        'Prérequis : Chap. 3 (« Yasmani’s Jewelry Jobs ») pour le Snap Gun. Meilleur spot : Richardson Jewelry & Diamonds (Downtown, code coffre 6815) ou Victoria Lee Jeweler (Capri). 1) Entre UNIQUEMENT par la porte arrière au Snap Gun et accroupis-toi. 2) Ne touche PAS au boîtier d’alarme (bug connu qui peut annuler le trophée) et ne casse pas les vitrines devant. 3) Ne passe devant AUCUNE caméra (même 0,5 s compte comme repéré) et ne te fais voir par aucun employé. 4) Vide UNIQUEMENT le coffre (code sur le post-it dans l’arrière-boutique) et ressors par la même porte arrière !',
         'jewelry', 'crime',
     ),
     'maximum_withdrawal': (
@@ -1171,7 +1171,7 @@ TROPHY_I18N = {
     'sneakthief': {
         'names': {'fr': 'Vol furtif', 'en': 'Sneakthief', 'es': 'Ladrón sigiloso', 'de': 'Meisterdieb', 'it': 'Ladro furtivo', 'pt': 'Ladrão furtivo', 'tr': 'Sessiz Hırsız'},
         'reqEn': 'Rob a jewelry store completely undetected without triggering alarms.',
-        'tipEn': 'Requires Ch. 3 "Yasmani’s Jewelry Jobs" for the Snap Gun. Go to the back door of a jewelry store (e.g. Richardson Jewelry & Diamonds), lockpick silently with the Snap Gun (never kick it!), read the safe code note in the backroom, disable alarms/cameras at the security console, loot the safe, and slip out undetected.',
+        'tipEn': 'Requires Ch. 3 "Yasmani’s Jewelry Jobs" for the Snap Gun. Best store: Richardson Jewelry & Diamonds (Downtown, code 6815) or Victoria Lee Jeweler (Capri). Enter ONLY via the back door with the Snap Gun, crouch, do NOT touch the main alarm switch (known glitch!), avoid ALL camera cones and employees completely, loot ONLY the backroom safe (code on sticky note), and exit via the back door.',
     },
     'maximum_withdrawal': {
         'names': {'fr': 'Plafond de retrait', 'en': 'Maximum Withdrawal', 'es': 'Retiro máximo', 'de': 'Maximalabhebung', 'it': 'Prelievo massimo', 'pt': 'Saque máximo', 'tr': 'Maksimum Çekim'},
